@@ -8,7 +8,7 @@ Requirements:
 
 - CMake 3.23 or newer and a C++23 compiler (CI uses GCC 13 and MSVC 2022).
 - [Conan 2](https://conan.io) for libjpeg-turbo and GoogleTest (for example `pipx install conan`).
-- Qt 6 (Widgets, Concurrent) for the GUI: from the system packages (Debian/Ubuntu: `qt6-base-dev`, and `qt6-qpa-plugins` for the offscreen plugin of the GUI tests when installing without recommended packages) or the official Qt installer, or from Conan (see below).
+- Qt 6 (Widgets, Concurrent) for the GUI: from the system packages (Debian/Ubuntu: `qt6-base-dev`, which pulls in the OpenGL headers and `qt6-qpa-plugins`, the offscreen plugin the GUI tests need) or the official Qt installer, or from Conan (see below).
 
 ```sh
 conan profile detect                      # once, creates the default profile
@@ -50,10 +50,32 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+## GUI
+
+Start `jpeg-archiver` (`build/Debug/gui/jpeg-archiver` after a build). The dialog has these fields:
+
+- Input: a JPEG file or a folder (processed recursively), typed or picked with the browse buttons.
+- Output: a file or a folder. For a folder input it is the root of the same tree.
+- Quality: Low, Medium (default), High or Very high: how close the result must be to the original.
+- Strip metadata: drop metadata except the colour profile, density and orientation.
+- Overwrite existing files: off by default, unlike the CLI, which always replaces. An existing output is then kept (the file is reported as an error). Processing in place (output equal to input) needs it.
+
+The last folders and the Overwrite choice are remembered. The log shows one row per file: `DONE` (recompressed), `COPY` (copied unchanged) or `ERR` (nothing written), with the sizes. Closing the window during a run asks for confirmation and then stops the run.
+
 ## Command line
 
 ```sh
 jpeg-archiver-cli <input> <output> [attempts]
 ```
 
-`<input>` is a JPEG file or a directory. A directory is processed recursively (`.jpg` and `.jpeg` in any letter case) into the same tree under `<output>`; a file goes to `<output>`, or into it if it is an existing directory. Missing output directories are created and existing output files are replaced. Each file prints one line to stderr: `DONE` (recompressed, with the chosen quality), `COPY` (copied unchanged: already processed, no gain or unsupported) or `ERR` (nothing written). The exit code is 1 if any file failed.
+`<input>` is a JPEG file or a directory. A directory is processed recursively (`.jpg` and `.jpeg` in any letter case) into the same tree under `<output>`; a file goes to `<output>`, or into it if it is an existing directory. An `<output>` that ends in a path separator (`out/`) is a directory even if it does not exist yet. Missing output directories are created and existing output files are replaced. Each file prints one line to stderr: `DONE` (recompressed, with the chosen quality), `COPY` (copied unchanged: already processed, no gain or unsupported) or `ERR` (nothing written). A file that was already recompressed by this tool (it carries a marker comment) is copied unchanged. The exit code is 1 if any file failed and for wrong usage (fewer than two arguments).
+
+`[attempts]` is the number of steps of the quality search (default 6; the last one is the final encode). A value that is not a whole number of at least 1 keeps the default. Everything else is fixed: JPEG quality between 40 and 95, SSIM as the metric, the Medium target, metadata kept, progressive output.
+
+## Development
+
+See [AGENTS.md](AGENTS.md) and [docs/dev/build.md](docs/dev/build.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE). `third_party/iqa/` is vendored and has its own BSD license.

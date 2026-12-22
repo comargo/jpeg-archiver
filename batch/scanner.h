@@ -26,7 +26,10 @@ struct ScanResult {
 bool hasJpegExtension(const std::filesystem::path& path);
 
 // A file input gives one job: to `output`, or to `output / filename` when
-// `output` is an existing directory. The file's extension is not checked.
+// `output` is an existing directory or ends in a path separator ("out/" names
+// a directory even before it exists). The file's extension is not checked. A
+// non-regular input (FIFO, device) gives the ScanError "not a regular file"
+// and no jobs.
 //
 // A directory input is walked recursively for JPEG files (hasJpegExtension);
 // each maps to the same relative path under `output`. Directory symlinks are

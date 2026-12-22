@@ -1,5 +1,5 @@
-// Tests of the core API (recompress() and the metadata helpers). Each test
-// below the first group pins a bug of the old jpeg_recompress().
+// Tests of the core API (recompress() and the metadata helpers): outcomes,
+// errors, grayscale and metadata handling.
 #include "jpeg_test_utils.h"
 
 #include <metadata.h>
@@ -165,7 +165,7 @@ TEST(CoreRecompress, DefaultTargets)
     EXPECT_EQ(defaults.target, 0.9999);
 }
 
-// --- bad input: the old library threw through its C API ----------------------
+// --- bad input: an error, never an exception ---------------------------------
 
 TEST(CoreRecompress, EmptyInputIsAnError)
 {
