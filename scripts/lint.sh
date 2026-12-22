@@ -65,9 +65,15 @@ need() {
     fi
 }
 
-# Our C++ sources and headers, NUL-separated.
+# Our C++ sources and headers, NUL-separated: tracked and new (untracked, not
+# ignored) files that exist in the working tree.
 sources() {
-    git ls-files -z -- '*.cpp' '*.h' ':!:third_party/**'
+    local file
+    git ls-files -z --cached --others --exclude-standard -- '*.cpp' '*.h' ':!:third_party/**' |
+        sort -zu |
+        while IFS= read -r -d '' file; do
+            if [[ -f $file ]]; then printf '%s\0' "$file"; fi
+        done
 }
 
 # compdb <build dir>: prepares a compilation database for clang-based tools
@@ -80,8 +86,15 @@ compdb() {
         exit 1
     fi
     mkdir -p "$dir/lint"
-    sed -e 's/ -mno-direct-extern-access//g' "$dir/compile_commands.json" \
-        >"$dir/lint/compile_commands.json"
+    # Written to a temporary file and renamed, so that a run in parallel never
+    # reads a half-written database.
+    local tmp
+    tmp=$(mktemp "$dir/lint/compile_commands.XXXXXX") || exit 1
+    if ! sed -e 's/ -mno-direct-extern-access//g' "$dir/compile_commands.json" >"$tmp" ||
+        ! mv -f "$tmp" "$dir/lint/compile_commands.json"; then
+        rm -f "$tmp"
+        exit 1
+    fi
     echo "$dir/lint"
 }
 
@@ -105,6 +118,16 @@ for entry in json.load(open(db)):
     seen.add(rel)
     print(path)
 EOF
+}
+
+# check_units <list>: fails if no translation unit was selected, so that a
+# wrong build directory never passes as "no findings".
+check_units() {
+    if [[ -z $1 ]]; then
+        echo "no translation units of ours in the compilation database" >&2
+        exit 1
+    fi
+    echo "checking $(printf '%s\n' "$1" | grep -c '') translation units"
 }
 
 # report <log>: prints the findings of a clang tool with paths relative to the
@@ -158,7 +181,9 @@ tidy)
     db=$(compdb "$1") || exit 1
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
-    units "$db" | tr '\n' '\0' |
+    list=$(units "$db") || exit 1
+    check_units "$list"
+    printf '%s\n' "$list" | tr '\n' '\0' |
         xargs -0 -P "$jobs" -n 1 "$tool" -p "$db" --quiet >"$log" 2>&1
     status=$?
     report "$log" || exit 1
@@ -173,7 +198,9 @@ clazy)
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     # Only the translation units that use Qt; headers only from gui/.
-    units "$db" 'QT_CORE_LIB' | tr '\n' '\0' |
+    list=$(units "$db" 'QT_CORE_LIB') || exit 1
+    check_units "$list"
+    printf '%s\n' "$list" | tr '\n' '\0' |
         xargs -0 -P "$jobs" -n 1 "$tool" -p "$db" -checks="$clazy_checks" \
             --header-filter='.*/gui/[^/]*\.h$' --ignore-dirs='_autogen' >"$log" 2>&1
     status=$?
