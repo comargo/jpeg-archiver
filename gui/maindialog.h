@@ -15,6 +15,7 @@
 class ProcessLogModel;
 
 class QLineEdit;
+class QThreadPool;
 class QPushButton;
 template<class T>
 class QFutureWatcher;
@@ -28,6 +29,14 @@ class MainDialog : public QDialog
 public:
     explicit MainDialog(QWidget *parent = nullptr);
     ~MainDialog() override;
+
+    // The pool that runs the scans and the file processing. Not Qt's global
+    // pool: Qt 6.4's raster painting splits work onto the global pool and
+    // waits for it, and a QtConcurrent::mapped thread stays until the whole
+    // run ends, so the dialog could not repaint during a run. Owned by the
+    // application: like the global pool, it is waited for when the
+    // application ends, and a dialog never waits for an abandoned scan.
+    static QThreadPool *workerPool();
 
     // A run goes Idle -> Scanning -> Processing -> Idle. Scanning: scan() and
     // the input checks run on a worker thread; it ends in a refusal (message,

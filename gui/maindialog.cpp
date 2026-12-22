@@ -14,6 +14,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QtConcurrent/QtConcurrentMap>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -184,6 +185,15 @@ bool MainDialog::confirmInterrupt()
                this, QString(), tr("Do you really want to interrupt?"),
                QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
            == QMessageBox::Yes;
+}
+
+QThreadPool *MainDialog::workerPool()
+{
+    // First called on the main thread with the application alive; the pool
+    // goes with it.
+    Q_ASSERT(QCoreApplication::instance() != nullptr);
+    static auto *const pool = new QThreadPool(QCoreApplication::instance());
+    return pool;
 }
 
 std::function<void()> MainDialog::scanHook() const
@@ -389,12 +399,13 @@ void MainDialog::processFiles()
     m_scanWatcher = new QFutureWatcher<ScanOutcome>(this);
     connect(m_scanWatcher, &QFutureWatcherBase::finished, this, &MainDialog::onScanFinished);
     m_scanWatcher->setFuture(
-        QtConcurrent::run([input = std::move(input), output = std::move(output),
+        QtConcurrent::run(
+            workerPool(), [input = std::move(input), output = std::move(output),
                            overwrite = m_config.overwrite(), hook = scanHook()] {
-            if (hook)
-                hook();
-            return scanInput(input, output, overwrite);
-        }));
+                if (hook)
+                    hook();
+                return scanInput(input, output, overwrite);
+            }));
 }
 
 void MainDialog::onScanFinished()
@@ -472,7 +483,7 @@ void MainDialog::startProcessing(ScanOutcome &outcome)
     // processFile() runs on worker threads and must not touch the UI or the model.
     m_futureWatcher->setFuture(
         QtConcurrent::mapped(
-            std::move(outcome.scan.jobs),
+            workerPool(), std::move(outcome.scan.jobs),
             [options, stop = m_stopFlag,
              hook = jobHook()](const batch::Job &job) -> std::optional<batch::FileReport> {
                 if (hook)

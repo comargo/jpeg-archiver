@@ -120,6 +120,21 @@ private:
     bool m_open = false;
 };
 
+// Counts on which thread pool the hooks run.
+struct PoolCheck
+{
+    std::atomic<int> onGlobal = 0;
+    std::atomic<int> onWorker = 0;
+
+    void record()
+    {
+        if (QThreadPool::globalInstance()->contains(QThread::currentThread()))
+            ++onGlobal;
+        if (MainDialog::workerPool()->contains(QThread::currentThread()))
+            ++onWorker;
+    }
+};
+
 class TestDialog : public MainDialog
 {
 public:
@@ -130,9 +145,10 @@ public:
     bool processingOnEntry = false; // isRunning() when the box opened
     bool processingOnReturn = true; // isRunning() when it closed
     int runsFinished = 0;
-    std::shared_ptr<ScanGate> gate;    // set: every scan waits for it
-    std::shared_ptr<JobGate> jobGate;  // set: every file waits for it
-    std::function<void()> whileAsking; // runs inside the confirmation
+    std::shared_ptr<ScanGate> gate;       // set: every scan waits for it
+    std::shared_ptr<JobGate> jobGate;     // set: every file waits for it
+    std::shared_ptr<PoolCheck> poolCheck; // set: the hooks record their pool
+    std::function<void()> whileAsking;    // runs inside the confirmation
 
     TestDialog()
     {
@@ -142,15 +158,25 @@ public:
 protected:
     std::function<void()> scanHook() const override
     {
-        if (!gate)
+        if (!gate && !poolCheck)
             return {};
-        return [g = gate] { g->wait(); };
+        return [g = gate, p = poolCheck] {
+            if (p)
+                p->record();
+            if (g)
+                g->wait();
+        };
     }
     std::function<void()> jobHook() const override
     {
-        if (!jobGate)
+        if (!jobGate && !poolCheck)
             return {};
-        return [g = jobGate] { g->wait(); };
+        return [g = jobGate, p = poolCheck] {
+            if (p)
+                p->record();
+            if (g)
+                g->wait();
+        };
     }
     void showMessage(const QString &text) override { messages << text; }
     bool confirmInterrupt() override
@@ -265,11 +291,11 @@ protected:
         ASSERT_TRUE(ok);
     }
 
-    // Waits for every task of the global pool (abandoned scans included),
+    // Waits for every task of the worker pool (abandoned scans included),
     // then delivers what they posted.
     static void drainWorkers()
     {
-        QThreadPool::globalInstance()->waitForDone();
+        MainDialog::workerPool()->waitForDone();
         QCoreApplication::processEvents();
     }
 
@@ -441,9 +467,9 @@ TEST_F(GuiTest, FailedFileIsLoggedAndOthersGoOn)
 // Rows come in scan order although the workers finish in any order.
 TEST_F(GuiTest, RowsAreInScanOrder)
 {
-    if (QThreadPool::globalInstance()->maxThreadCount() < 2)
+    if (MainDialog::workerPool()->maxThreadCount() < 2)
         GTEST_SKIP() << "needs at least two worker threads";
-    const int count = 2 * QThreadPool::globalInstance()->maxThreadCount() + 12;
+    const int count = 2 * MainDialog::workerPool()->maxThreadCount() + 12;
     std::vector<std::string> expected;
     for (int i = 0; i < count; ++i) {
         // Different sizes, so that the completion order differs from the name order.
@@ -656,7 +682,7 @@ TEST_F(GuiTest, ExtraOptionsButtonIsGone)
 // Many files so that the run is still going when the dialog is closed.
 TEST_F(GuiTest, CloseDuringWorkCancelsAndClosesCleanly)
 {
-    const int count = 4 * QThreadPool::globalInstance()->maxThreadCount() + 20;
+    const int count = 4 * MainDialog::workerPool()->maxThreadCount() + 20;
     for (int i = 0; i < count; ++i)
         makeJpeg(root / "in" / ("p" + std::to_string(i) + ".jpg"), 256, static_cast<std::uint32_t>(i));
     {
@@ -909,7 +935,7 @@ TEST_F(GuiTest, DestroyingDuringScanIsSafe)
 // one is processed before Stop whatever the speed of the machine.
 TEST_F(GuiTest, StopDuringProcessingKeepsTheDialogOpen)
 {
-    const int count = QThreadPool::globalInstance()->maxThreadCount() + 8;
+    const int count = MainDialog::workerPool()->maxThreadCount() + 8;
     makeJpegs(root / "in", count, 256);
     TestDialog d;
     d.jobGate = std::make_shared<JobGate>();
@@ -920,9 +946,7 @@ TEST_F(GuiTest, StopDuringProcessingKeepsTheDialogOpen)
     EXPECT_FALSE(okButton(d)->isVisible());
     EXPECT_TRUE(stopButton(d)->isVisible());
     // Let one file through and Stop once it is being written: it is past the
-    // stop check, the others are held. Not once it has its row: how soon a
-    // result reaches the dialog depends on the Qt version (with Qt 6.4 the
-    // row did not come while the other files were held).
+    // stop check, the others are held.
     ASSERT_TRUE(waitUntil([&] { return d.jobGate->arrived.load() > 0; }));
     d.jobGate->allow(1);
     ASSERT_TRUE(waitUntil([&] { return filesIn(root / "out") > 0; }));
@@ -1040,11 +1064,28 @@ TEST_F(GuiTest, RunFinishesWhileAskingToStop)
     expectIdleControls(d);
 }
 
+// Qt 6.4's raster painting runs parts of a paint on Qt's global thread pool
+// and waits for them. The workers used to run there too and keep every
+// thread until the run ended, so the dialog could not repaint during a run
+// (with Qt 6.4, StopDuringProcessingKeepsTheDialogOpen then hung on the gate).
+// The scan and every file run on the worker pool, never on the global one.
+TEST_F(GuiTest, WorkersRunOffTheGlobalPool)
+{
+    makeJpegs(root / "in", 3, 64);
+    TestDialog d;
+    d.poolCheck = std::make_shared<PoolCheck>();
+    fill(d, root / "in", root / "out");
+    run(d);
+    EXPECT_EQ(model(d)->rowCount(), 3);
+    EXPECT_EQ(d.poolCheck->onGlobal.load(), 0);
+    EXPECT_EQ(d.poolCheck->onWorker.load(), 1 + 3); // the scan and each file
+}
+
 // Stop while the close confirmation is open is ignored; the answer to closing
 // decides.
 TEST_F(GuiTest, StopWhileAskingToCloseIsIgnored)
 {
-    const int count = 4 * QThreadPool::globalInstance()->maxThreadCount() + 20;
+    const int count = 4 * MainDialog::workerPool()->maxThreadCount() + 20;
     makeJpegs(root / "in", count, 256);
     TestDialog d;
     fill(d, root / "in", root / "out");
@@ -1064,7 +1105,7 @@ TEST_F(GuiTest, StopWhileAskingToCloseIsIgnored)
 // again.
 TEST_F(GuiTest, CloseWhileStoppingClosesWithoutAsking)
 {
-    const int count = 4 * QThreadPool::globalInstance()->maxThreadCount() + 20;
+    const int count = 4 * MainDialog::workerPool()->maxThreadCount() + 20;
     makeJpegs(root / "in", count, 256);
     TestDialog d;
     fill(d, root / "in", root / "out");
