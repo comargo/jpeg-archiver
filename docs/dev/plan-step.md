@@ -26,7 +26,7 @@ The implementer knows only what the brief says. Give it: the repository, branch 
 - anything it left out or did differently from the brief, and why;
 - open questions, each with the options it sees.
 
-It must not commit, push, change the plan file or touch files outside the scope. It may build and run single tests while working, but the full check is the verifier's.
+It must not commit, push, change the plan file or touch files outside the scope. It registers every file it creates with `git add -N <file>`, so that `git diff <base>` shows new files to the verifier and the reviewer. It may build and run single tests while working, but the full check is the verifier's.
 
 ### Questions from the implementer
 
@@ -44,8 +44,8 @@ These stages run as one loop of at most **3 rounds**. Before the first round, no
 
 Each round:
 
-1. **Implement.** Round 1: start the implementer with the brief. Later rounds: resume it with the verifier's failing lines or the confirmed review findings, nothing more. Check its report and `git diff --stat <base>` against the scope and the "do not change" list, and answer its questions as above.
-2. **Verify.** Start the verifier with the working directory and the base commit. It runs every check of the "Checking a change" section of `docs/dev/build.md` through `scripts/check.sh`; do not replace it with your own list. If the step changes `.github/workflows/`, tell it to run `actionlint` as well. If verification fails, the round ends here and the failing lines go to the implementer in the next round. A failure outside the step stops you as an implementer question does. If the step affects a platform this session cannot run (for example Windows from Linux), say in the report that it was not checked.
+1. **Implement.** Round 1: start the implementer with the brief. Later rounds: resume it with the verifier's failing lines or the confirmed review findings, nothing more. Check its report and `git diff --stat <base>` against the scope and the "do not change" list, and answer its questions as above. If `git status --short` shows untracked files (`??`) that belong to the step, resume the implementer to register them.
+2. **Verify.** Start the verifier with the working directory and the base commit. It runs every check of the "Checking a change" section of `docs/dev/build.md`: `scripts/check.sh`, and any check that section lists besides the script (such as a manual CLI run); do not replace them with your own list. If the step changes `.github/workflows/`, tell it to run `actionlint` as well. If verification fails, the round ends here and the failing lines go to the implementer in the next round. A failure outside the step stops you as an implementer question does. If the step affects a platform this session cannot run (for example Windows from Linux), say in the report that it was not checked.
 3. **Review.** Start a new reviewer with the base commit, the step's text and the review checklist for the changed modules (`docs/dev/review-*.md`; at present `review-jpeg-recompress.md` for the library and its callers). For each finding, decide whether it is real and within the step, reading only the lines it names. Real findings within the step go to the implementer in the next round. Findings outside the step stop you as an implementer question does. If no checklist covers the change, say so and skip the review.
 
 The loop ends with a round that passes verification and whose review has no real findings within the step. If it has not ended after round 3, **STOP**: report what still fails or which findings remain, and ask the user how to go on. Do not start a fourth round without the user's answer.

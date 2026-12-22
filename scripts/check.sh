@@ -49,10 +49,21 @@ run() {
 
 skip() { echo "SKIP $1: $2"; }
 
-# Prints the test summary line of a ctest log, if there is one.
-test_summary() {
-    local line
-    line=$(grep -E 'tests passed|No tests were found' "$logdir/$1.log" | tail -n 1)
+finish() {
+    if [[ $status -eq 0 ]]; then echo "RESULT PASS"; else echo "RESULT FAIL"; fi
+    exit $status
+}
+
+# run_tests <stage> <build dir>: runs ctest, or reports SKIP if no test is
+# registered, so an empty suite never counts as a pass.
+run_tests() {
+    local stage=$1 dir=$2 line
+    if ! grep -q -E 'Total Tests: [1-9]' <<<"$(ctest -N --test-dir "$dir" 2>/dev/null)"; then
+        skip "$stage" "no tests registered"
+        return
+    fi
+    run "$stage" ctest --test-dir "$dir" --output-on-failure
+    line=$(grep -E 'tests passed' "$logdir/$stage.log" | tail -n 1)
     [[ -n $line ]] && echo "     $line"
 }
 
@@ -60,10 +71,14 @@ toolchain=()
 if [[ -f conanfile.py ]]; then
     if ! command -v conan >/dev/null 2>&1; then
         echo "FAIL conan-install: conan is not on PATH (see docs/dev/build.md)"
-        exit 1
+        status=1
+    elif run conan-install conan install . --build=missing -s build_type=Debug; then
+        toolchain=(-DCMAKE_TOOLCHAIN_FILE="$root/build/Debug/generators/conan_toolchain.cmake")
     fi
-    run conan-install conan install . --build=missing -s build_type=Debug || exit 1
-    toolchain=(-DCMAKE_TOOLCHAIN_FILE="$root/build/Debug/generators/conan_toolchain.cmake")
+    if [[ $status -ne 0 ]]; then
+        skip "all other stages" "conan install failed"
+        finish
+    fi
 fi
 
 # 1. Warnings and sanitizers. --clean-first rebuilds every file, so the
@@ -80,8 +95,7 @@ if run configure-asan cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug "${toolc
     echo "WARNINGS $count (-Wall -Wextra build)"
     [[ -n $warnings ]] && printf '%s\n' "$warnings" | sed 's/^/    /'
     if [[ $build_ok -eq 0 ]]; then
-        run test-asan ctest --test-dir build-asan --output-on-failure
-        test_summary test-asan
+        run_tests test-asan build-asan
     else
         skip test-asan "build failed"
     fi
@@ -92,15 +106,17 @@ fi
 
 # 2. Build without the GUI, if the project has the option.
 if grep -q 'BUILD_GUI' CMakeLists.txt; then
-    if run configure-nogui cmake -S . -B build-nogui -DCMAKE_BUILD_TYPE=Debug -DBUILD_GUI=OFF \
-            "${toolchain[@]}" &&
-       run build-nogui cmake --build build-nogui; then
-        run test-nogui ctest --test-dir build-nogui --output-on-failure
-        test_summary test-nogui
+    if ! run configure-nogui cmake -S . -B build-nogui -DCMAKE_BUILD_TYPE=Debug -DBUILD_GUI=OFF \
+            "${toolchain[@]}"; then
+        skip build-nogui "configure failed"
+        skip test-nogui "configure failed"
+    elif ! run build-nogui cmake --build build-nogui; then
+        skip test-nogui "build failed"
+    else
+        run_tests test-nogui build-nogui
     fi
 else
     skip nogui "CMakeLists.txt has no BUILD_GUI option"
 fi
 
-if [[ $status -eq 0 ]]; then echo "RESULT PASS"; else echo "RESULT FAIL"; fi
-exit $status
+finish

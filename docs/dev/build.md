@@ -18,10 +18,10 @@ cmake --build build
 
 ## Checking a change
 
-Run `scripts/check.sh` (from any directory). It prints one line per stage (`PASS`, `FAIL` or `SKIP`), the failing lines of a failed stage, the compiler warnings and a final `RESULT` line, and exits non-zero if any stage failed. Full logs go to `build-check/<stage>.log`. The stages:
+Run `scripts/check.sh` (from any directory; Linux and macOS only, it expects GCC or Clang). It prints one line per stage (`PASS`, `FAIL` or `SKIP`), the failing lines of a failed stage, the compiler warnings and a final `RESULT` line, and exits non-zero if any stage failed. Full logs go to `build-check/<stage>.log`. The stages:
 
 - with a `conanfile.py`: `conan install . --build=missing -s build_type=Debug`, and the next builds use its toolchain;
-- `build-asan/`: a Debug build with `-Wall -Wextra -fsanitize=address,undefined`, rebuilt from clean so the warning list is complete, then `ctest` (UBSan stops at the first error);
+- `build-asan/`: a Debug build with `-Wall -Wextra -fsanitize=address,undefined`, rebuilt from clean so the warning list is complete, then `ctest` (UBSan stops at the first error; a build without registered tests reports the test stage as `SKIP`, not `PASS`);
 - `build-nogui/`: a Debug build with `-DBUILD_GUI=OFF` and its `ctest`, if the top-level `CMakeLists.txt` has that option.
 
 The script prints the warnings with their count but does not judge them: a change must not add warnings, so compare with the base branch.
