@@ -40,7 +40,7 @@ Every fixed bug gets a test.
 
 ## Checking a change
 
-Build with warnings and sanitizers, then run the tests; also check a build without the GUI. Both reuse the toolchain from `conan install` (flags only for the project, not the dependencies):
+Run `scripts/check.sh` (from any directory; Linux and macOS only, it expects GCC or Clang). It builds with warnings and sanitizers and runs the tests, then checks a build without the GUI. Both reuse the toolchain from `conan install` (flags only for the project, not the dependencies). These are its commands:
 
 ```sh
 conan install . --build=missing -s build_type=Debug
@@ -55,7 +55,9 @@ cmake -S . -B build-nogui -DCMAKE_BUILD_TYPE=Debug -DBUILD_GUI=OFF \
 cmake --build build-nogui && ctest --test-dir build-nogui --output-on-failure
 ```
 
-`-Wall -Wextra` currently reports 2 warnings, both in `third_party/iqa/` (an unused parameter in `convolve.c`). A change must not add new ones.
+The script differs from these commands in a few ways: it rebuilds `build-asan` from clean (`--clean-first`) so the warning list is complete; UBSan stops at the first error; a build without registered tests reports its test stage as `SKIP`, not `PASS`; and it skips the no-GUI build if the top-level `CMakeLists.txt` has no `BUILD_GUI` option. It prints one line per stage (`PASS`, `FAIL` or `SKIP`), the failing lines of a failed stage, the compiler warnings with their count and a final `RESULT` line, and exits non-zero if any stage failed. Full logs go to `build-check/<stage>.log`.
+
+The script lists the warnings but does not judge them. `-Wall -Wextra` currently reports 2 warnings, both in `third_party/iqa/` (an unused parameter in `convolve.c`). A change must not add new ones.
 
 ## CI
 
