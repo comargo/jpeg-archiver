@@ -42,4 +42,6 @@ Report briefly: what was done, the commits, the verification results (with failu
 **STOP:** show what you would mark in the tracking issue (the step and the fixed bugs). Only with the user's consent, read the issue body again with `gh issue view <issue> --json body` right before editing, change only those lines in that fresh copy, and write it with `gh issue edit <issue> --body-file …`.
 
 ## 10. Next session
+Do not suggest the next session until every check of this step has passed: the stage 3 checks and, if the branch was pushed, every check on its pull request (CI and automated review). Wait for checks that are still running. A failure is handled as in stage 3, and a new review finding as in stage 4.
+
 If this was the plan's last step, report that the plan is complete and suggest no next session. Otherwise suggest the next step as a new session (suggest-session tool; otherwise a ready-to-paste prompt). Do not start it here, even if the user agrees. The prompt must stand on its own and begin with `/plan-step <plan-file> <next step>`. It must name the repository and branch, the step to do and the next one not to start, what must not change, the done criteria, and what to propose at the end.
