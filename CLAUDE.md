@@ -17,10 +17,11 @@ Three CMake targets, configured from the top-level `CMakeLists.txt`:
 Detailed instructions are split into files under `.claude/`:
 
 - `.claude/rules/build.md`: building, dependencies and checking a change. Always loaded.
-- `.claude/rules/workflow.md`: carrying out a multi-step plan, one step per session. Always loaded.
+- `.claude/rules/workflow.md`: carrying out a multi-step plan, one step per session, through `/plan-step`. Always loaded.
 - `.claude/rules/jpeg-recompress.md`: the library's algorithm, return contract and error handling. Loaded when working in `jpeg-recompress/`.
 - `.claude/rules/cli.md`: loaded when working in `jpeg-archiver-cli/`.
 - `.claude/rules/gui.md`: loaded when working in `jpeg-archiver-gui/`.
+- `.claude/skills/plan-step/`: the `/plan-step` skill, the fixed stages for one plan step.
 - `.claude/agents/`: project subagents.
 - `.claude/settings.json`: shared permissions. Personal overrides go in `.claude/settings.local.json`, which git ignores.
 
