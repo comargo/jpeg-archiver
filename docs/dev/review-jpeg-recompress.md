@@ -1,6 +1,6 @@
 # Review checklist: the core library and its callers
 
-You review changes to the JPEG recompression library in `core/` and the code that calls it in `jpeg-archiver-cli/` and `jpeg-archiver-gui/`. Start from `git diff` (or the diff against the branch's base). Read `core/AGENTS.md` for the algorithm and the contract.
+You review changes to the JPEG recompression library in `core/`, the file layer in `batch/` that calls it, and the front ends in `jpeg-archiver-cli/` and `jpeg-archiver-gui/`. Start from `git diff` (or the diff against the branch's base). Read `core/AGENTS.md` for the algorithm and the contract, and `batch/AGENTS.md` for the file layer.
 
 Check for:
 
@@ -9,6 +9,7 @@ Check for:
 3. **libjpeg state and memory**: every `jpeg_decompress_struct` / `jpeg_compress_struct` is a `DecompressStruct` / `CompressStruct` (RAII, destroyed once), not reused across images, and the source's `SourceInfo` is never overwritten by a trial decode. Output goes to a `std::vector`, not `malloc`. Buffers passed to libjpeg must outlive the struct that uses them.
 4. **Unchanged behaviour**: the order of qualities the search visits, `defaultTarget()`, the defaults in `Options` and the text of `kProcessedComment` must not change; the golden qualities in `tests/cli_test.cpp` must still pass unchanged.
 5. **Metadata**: no out-of-bounds reads when parsing markers or EXIF (check every length before reading); JFIF and Adobe markers are never copied from the source; with `strip` only ICC, density and orientation survive.
-6. **Threading**: the core keeps no shared mutable state; `MainDialog::processFile` runs on `QtConcurrent` worker threads.
+6. **Files** (`batch/`): `scan()` and `processFile()` are `noexcept` and catch everything inside; a `core::Error` writes no output; every write goes through a temporary file and `rename`, a failure removes the temporary and leaves an existing output untouched; without `overwrite` an existing output is never replaced; file access uses wide paths on Windows. The scanner must not loop on directory symlinks or walk the output directory inside the input.
+7. **Threading**: the core and `batch/` keep no shared mutable state; `MainDialog::processFile` runs on `QtConcurrent` worker threads.
 
 Report only real problems. For each, give the file:line, the inputs or state that trigger it, and what goes wrong. Do not edit files.

@@ -49,3 +49,11 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+## Command line
+
+```sh
+jpeg-archiver-cli <input> <output> [attempts]
+```
+
+`<input>` is a JPEG file or a directory. A directory is processed recursively (`.jpg` and `.jpeg` in any letter case) into the same tree under `<output>`; a file goes to `<output>`, or into it if it is an existing directory. Missing output directories are created and existing output files are replaced. Each file prints one line to stderr: `DONE` (recompressed, with the chosen quality), `COPY` (copied unchanged: already processed, no gain or unsupported) or `ERR` (nothing written). The exit code is 1 if any file failed.

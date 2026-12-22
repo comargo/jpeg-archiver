@@ -170,14 +170,79 @@ TEST_F(CliTest, NoGainIsReportedAsCopy)
 }
 
 // Old: the status was printed before the output was written, so a failed
-// write showed DONE followed by ERR.
+// write showed DONE followed by ERR. Missing output directories are created
+// since step 4, so the write fails here because the parent is a file.
 TEST_F(CliTest, WriteFailureReportsOnlyErr)
 {
     writeFile(dir_ / "in.jpg", encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98));
-    const RunResult r = runCli(dir_ / "in.jpg", dir_ / "missing-dir" / "out.jpg", dir_);
+    writeFile(dir_ / "not-a-dir", Bytes{1});
+    const RunResult r = runCli(dir_ / "in.jpg", dir_ / "not-a-dir" / "out.jpg", dir_);
     EXPECT_EQ(r.exitCode, 1) << r.stderrText;
     EXPECT_EQ(r.stderrText.rfind("ERR", 0), 0u) << r.stderrText;
     EXPECT_EQ(r.stderrText.find("DONE"), std::string::npos) << r.stderrText;
+}
+
+TEST_F(CliTest, MissingOutputDirectoriesAreCreated)
+{
+    writeFile(dir_ / "in.jpg", encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98));
+    const RunResult r = runCli(dir_ / "in.jpg", dir_ / "new" / "dir" / "out.jpg", dir_);
+    ASSERT_EQ(r.exitCode, 0) << r.stderrText;
+    EXPECT_EQ(r.stderrText.rfind("DONE", 0), 0u) << r.stderrText;
+    EXPECT_NO_THROW(inspectJpeg(readFile(dir_ / "new" / "dir" / "out.jpg")));
+}
+
+// The CLI replaces an existing output, as before step 4.
+TEST_F(CliTest, ExistingOutputIsReplaced)
+{
+    writeFile(dir_ / "in.jpg", encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98));
+    writeFile(dir_ / "out.jpg", Bytes{'o', 'l', 'd'});
+    const RunResult r = runCli(dir_ / "in.jpg", dir_ / "out.jpg", dir_);
+    ASSERT_EQ(r.exitCode, 0) << r.stderrText;
+    EXPECT_NO_THROW(inspectJpeg(readFile(dir_ / "out.jpg")));
+}
+
+TEST_F(CliTest, FileIntoExistingDirectory)
+{
+    writeFile(dir_ / "in.jpg", encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98));
+    fs::create_directories(dir_ / "out");
+    const RunResult r = runCli(dir_ / "in.jpg", dir_ / "out", dir_);
+    ASSERT_EQ(r.exitCode, 0) << r.stderrText;
+    EXPECT_NO_THROW(inspectJpeg(readFile(dir_ / "out" / "in.jpg")));
+}
+
+// A directory is processed recursively into the same tree; one status line
+// per file, exit code 1 if any file failed, and the rest still processed.
+TEST_F(CliTest, DirectoryIsProcessedRecursively)
+{
+    const fs::path in = dir_ / "in";
+    const fs::path out = dir_ / "out";
+    fs::create_directories(in / "sub");
+    const Bytes good = encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98);
+    const Bytes noGain = encodeJpeg(makeImage(Pattern::Smooth, 128, 96, 3), 50);
+    writeFile(in / "a.jpg", good);
+    writeFile(in / "sub" / "b.JPEG", good);
+    writeFile(in / "sub" / "c.jpg", noGain);
+    writeFile(in / "notes.txt", Bytes{1});
+
+    const RunResult ok = runCli(in, out, dir_);
+    ASSERT_EQ(ok.exitCode, 0) << ok.stderrText;
+    EXPECT_NE(ok.stderrText.find("DONE " + (in / "a.jpg").string() + ","), std::string::npos) << ok.stderrText;
+    EXPECT_NE(ok.stderrText.find("DONE " + (in / "sub" / "b.JPEG").string() + ","), std::string::npos)
+        << ok.stderrText;
+    EXPECT_NE(ok.stderrText.find("COPY " + (in / "sub" / "c.jpg").string()), std::string::npos) << ok.stderrText;
+    EXPECT_NO_THROW(inspectJpeg(readFile(out / "a.jpg")));
+    EXPECT_NO_THROW(inspectJpeg(readFile(out / "sub" / "b.JPEG")));
+    EXPECT_TRUE(readFile(out / "sub" / "c.jpg") == noGain);
+    EXPECT_FALSE(fs::exists(out / "notes.txt"));
+
+    writeFile(in / "sub" / "broken.jpg", Bytes{'n', 'o', 'p', 'e'});
+    const RunResult bad = runCli(in, dir_ / "out2", dir_);
+    EXPECT_EQ(bad.exitCode, 1) << bad.stderrText;
+    EXPECT_NE(bad.stderrText.find("ERR  " + (in / "sub" / "broken.jpg").string()), std::string::npos)
+        << bad.stderrText;
+    EXPECT_FALSE(fs::exists(dir_ / "out2" / "sub" / "broken.jpg"));
+    EXPECT_TRUE(fs::exists(dir_ / "out2" / "a.jpg"));
+    EXPECT_TRUE(fs::exists(dir_ / "out2" / "sub" / "c.jpg"));
 }
 
 // Old: atoi() took the numeric prefix, so "2x" meant 2 attempts.
