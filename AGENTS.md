@@ -22,12 +22,13 @@ Dependencies: `jpeg-archiver-cli`, `jpeg-archiver-gui` → `core` → `iqa`, lib
 - `core/AGENTS.md`: the library's modules, algorithm, return contract and error handling. Read it before working in `core/`.
 - `jpeg-archiver-cli/AGENTS.md`: read it before working in `jpeg-archiver-cli/`.
 - `jpeg-archiver-gui/AGENTS.md`: read it before working in `jpeg-archiver-gui/`.
-- `docs/dev/plan-step.md`: the fixed stages for one step of a multi-step plan.
+- `docs/dev/plan-step.md`: the fixed stages for one step of a multi-step plan, and its roles: the main session orchestrates, an implementer, a verifier and a reviewer do the work.
 - `docs/dev/review-jpeg-recompress.md`: the review checklist for `core/` and its callers (the file keeps its old name).
+- `scripts/check.sh`: runs the checks of "Checking a change" in `docs/dev/build.md` with short output.
 
 Put a new module-specific instruction in that module's `AGENTS.md`, not here. A module that gets its first `AGENTS.md` also needs a `CLAUDE.md` next to it containing only `@AGENTS.md`; without it Claude Code does not read the module's instructions.
 
-Claude Code reads these files through `CLAUDE.md` wrappers that import them. `.claude/skills/plan-step/` and `.claude/agents/jpeg-recompress-reviewer.md` wrap `docs/dev/plan-step.md` and the review checklist. `.claude/settings.json` holds shared permissions; personal overrides go in `.claude/settings.local.json`, which git ignores.
+Claude Code reads these files through `CLAUDE.md` wrappers that import them. `.claude/skills/plan-step/` wraps `docs/dev/plan-step.md`; the subagents in `.claude/agents/` are its roles and set each role's model: `implementer` (sonnet), `verifier` (haiku) and `jpeg-recompress-reviewer` (opus, wraps the review checklist). `.claude/settings.json` holds shared permissions; personal overrides go in `.claude/settings.local.json`, which git ignores.
 
 ## Working through a plan
 
@@ -35,4 +36,4 @@ Carry out a multi-step plan one step per session, following `docs/dev/plan-step.
 
 - Do only the current step in this session; do not start the next one.
 - Follow the stages in order, and stop where they say to wait for the user.
-- When the step is done and all its checks have passed (stage 10), suggest the next one as a new session. Do not continue in the current session, even if the user agrees to the next step.
+- When the step is done and all its checks have passed (stage 9), suggest the next one as a new session. Do not continue in the current session, even if the user agrees to the next step.
