@@ -51,7 +51,7 @@ jobs:
       - name: Build
         run: cmake --build --preset conan-release
 
-      # tests/ runs the CLI as a black box, including the second-pass "processed" marker check.
+      # Runs all four test suites (core, batch, cli and gui).
       - name: Test
         run: ctest --preset conan-release --output-on-failure
 

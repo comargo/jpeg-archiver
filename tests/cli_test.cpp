@@ -1,6 +1,6 @@
-// Black-box tests of jpeg-archiver-cli. They pin the behaviour that the
-// refactoring must keep: they only look at files, the exit code and the
-// "q=" value in stderr, never at the library's API.
+// Black-box tests of jpeg-archiver-cli. They run it as a separate process and
+// only look at files, the exit code and the "q=" value in stderr, never at
+// the library's API.
 #include "jpeg_test_utils.h"
 
 #include <gtest/gtest.h>

@@ -26,6 +26,7 @@ body:
         - GUI (jpeg-archiver)
         - CLI (jpeg-archiver-cli)
         - Library (core)
+        - Batch layer (batch/)
         - Build
     validations:
       required: true
