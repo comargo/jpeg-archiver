@@ -74,6 +74,11 @@ protected:
     // default. Tests use it to hold a scan. It is taken on the main thread at
     // Start; the callable must not touch the dialog or throw.
     virtual std::function<void()> scanHook() const;
+    // The same for each file: a callable that a worker runs before it checks
+    // the stop flag and processes the file; empty by default. Tests use it to
+    // hold files. It is taken on the main thread when the processing starts;
+    // the callable must not touch the dialog or throw.
+    virtual std::function<void()> jobHook() const;
 
     void fromConfig();
     void toConfig();

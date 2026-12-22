@@ -79,6 +79,47 @@ private:
     bool m_released = false;
 };
 
+// Holds files on their worker threads: each wait() takes a permit, or
+// passes once the gate is open (or after a timeout, so that a broken
+// implementation fails instead of hanging).
+class JobGate
+{
+public:
+    static constexpr auto timeout = std::chrono::seconds(10);
+    std::atomic<int> arrived = 0;
+
+    void wait()
+    {
+        ++arrived;
+        std::unique_lock lock(m_mutex);
+        m_cv.wait_for(lock, timeout, [this] { return m_open || m_permits > 0; });
+        if (!m_open && m_permits > 0)
+            --m_permits;
+    }
+    void allow(int files)
+    {
+        {
+            const std::scoped_lock lock(m_mutex);
+            m_permits += files;
+        }
+        m_cv.notify_all();
+    }
+    void open()
+    {
+        {
+            const std::scoped_lock lock(m_mutex);
+            m_open = true;
+        }
+        m_cv.notify_all();
+    }
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+    int m_permits = 0;
+    bool m_open = false;
+};
+
 class TestDialog : public MainDialog
 {
 public:
@@ -90,6 +131,7 @@ public:
     bool processingOnReturn = true; // isRunning() when it closed
     int runsFinished = 0;
     std::shared_ptr<ScanGate> gate;    // set: every scan waits for it
+    std::shared_ptr<JobGate> jobGate;  // set: every file waits for it
     std::function<void()> whileAsking; // runs inside the confirmation
 
     TestDialog()
@@ -103,6 +145,12 @@ protected:
         if (!gate)
             return {};
         return [g = gate] { g->wait(); };
+    }
+    std::function<void()> jobHook() const override
+    {
+        if (!jobGate)
+            return {};
+        return [g = jobGate] { g->wait(); };
     }
     void showMessage(const QString &text) override { messages << text; }
     bool confirmInterrupt() override
@@ -857,21 +905,25 @@ TEST_F(GuiTest, DestroyingDuringScanIsSafe)
 
 // Issue #16: Stop during processing asks, then keeps the dialog open: no new
 // files start, the running ones finish and keep their rows, the controls come
-// back, and a new run works.
+// back, and a new run works. The files are held at a gate, so that exactly
+// one is processed before Stop whatever the speed of the machine.
 TEST_F(GuiTest, StopDuringProcessingKeepsTheDialogOpen)
 {
-    const int count = 4 * QThreadPool::globalInstance()->maxThreadCount() + 20;
+    const int count = QThreadPool::globalInstance()->maxThreadCount() + 8;
     makeJpegs(root / "in", count, 256);
     TestDialog d;
+    d.jobGate = std::make_shared<JobGate>();
     fill(d, root / "in", root / "out");
     d.show();
     expectIdleControls(d);
     start(d);
     EXPECT_FALSE(okButton(d)->isVisible());
     EXPECT_TRUE(stopButton(d)->isVisible());
-    // Stop once a file has finished, so that there are rows to keep.
-    ASSERT_TRUE(waitUntil([&] { return model(d)->rowCount() > 0 || !d.isRunning(); }));
-    ASSERT_TRUE(d.isRunning()) << "the run ended before Stop";
+    // Let one file through and Stop once it has its row: the others are held.
+    ASSERT_TRUE(waitUntil([&] { return d.jobGate->arrived.load() > 0; }));
+    d.jobGate->allow(1);
+    ASSERT_TRUE(waitUntil([&] { return model(d)->rowCount() > 0; }));
+    ASSERT_TRUE(d.isRunning());
     stop(d);
     EXPECT_EQ(d.confirmCalls, 1);
     EXPECT_TRUE(d.processingOnEntry);
@@ -880,6 +932,7 @@ TEST_F(GuiTest, StopDuringProcessingKeepsTheDialogOpen)
     EXPECT_EQ(progressFormat(d), "Finishing...");
     stop(d); // already stopping: no second question
     EXPECT_EQ(d.confirmCalls, 1);
+    d.jobGate->open(); // the held files see the stop and are skipped
 
     ASSERT_TRUE(waitUntil([&] { return !d.isRunning(); }));
     EXPECT_TRUE(d.isVisible());
@@ -887,8 +940,7 @@ TEST_F(GuiTest, StopDuringProcessingKeepsTheDialogOpen)
     EXPECT_TRUE(d.messages.isEmpty());
     expectIdleControls(d);
     const int rows = model(d)->rowCount();
-    EXPECT_GT(rows, 0);
-    EXPECT_LT(rows, count);
+    EXPECT_EQ(rows, 1);
     EXPECT_EQ(progressFormat(d), QStringLiteral("Cancelled: %1/%2").arg(rows).arg(count));
     EXPECT_EQ(child<QProgressBar>(d, "progressBar")->value(), rows);
     // Every file written has its row (the running ones included) and nothing
@@ -903,6 +955,7 @@ TEST_F(GuiTest, StopDuringProcessingKeepsTheDialogOpen)
     EXPECT_EQ(model(d)->rowCount(), rows);
 
     // A new run after the stop processes everything.
+    d.jobGate = nullptr;
     fill(d, root / "in", root / "out2");
     run(d);
     EXPECT_EQ(d.runsFinished, 2);

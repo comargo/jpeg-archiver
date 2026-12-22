@@ -191,6 +191,11 @@ std::function<void()> MainDialog::scanHook() const
     return {};
 }
 
+std::function<void()> MainDialog::jobHook() const
+{
+    return {};
+}
+
 void MainDialog::done(int r)
 {
     if (m_state == State::Idle)
@@ -468,7 +473,10 @@ void MainDialog::startProcessing(ScanOutcome &outcome)
     m_futureWatcher->setFuture(
         QtConcurrent::mapped(
             std::move(outcome.scan.jobs),
-            [options, stop = m_stopFlag](const batch::Job &job) -> std::optional<batch::FileReport> {
+            [options, stop = m_stopFlag,
+             hook = jobHook()](const batch::Job &job) -> std::optional<batch::FileReport> {
+                if (hook)
+                    hook();
                 if (stop->load())
                     return std::nullopt;
                 return batch::processFile(job, options);
