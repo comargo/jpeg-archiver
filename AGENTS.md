@@ -18,12 +18,13 @@ Three CMake targets, configured from the top-level `CMakeLists.txt`:
 - `jpeg-recompress/AGENTS.md`: the library's algorithm, return contract and error handling. Read it before working in `jpeg-recompress/`.
 - `jpeg-archiver-cli/AGENTS.md`: read it before working in `jpeg-archiver-cli/`.
 - `jpeg-archiver-gui/AGENTS.md`: read it before working in `jpeg-archiver-gui/`.
-- `docs/dev/plan-step.md`: the fixed stages for one step of a multi-step plan.
+- `docs/dev/plan-step.md`: the fixed stages for one step of a multi-step plan, and its roles: the main session orchestrates, an implementer, a verifier and a reviewer do the work.
 - `docs/dev/review-jpeg-recompress.md`: the review checklist for the library and its callers.
+- `scripts/check.sh`: runs the checks of "Checking a change" in `docs/dev/build.md` with short output.
 
 Put a new module-specific instruction in that module's `AGENTS.md`, not here. A module that gets its first `AGENTS.md` also needs a `CLAUDE.md` next to it containing only `@AGENTS.md`; without it Claude Code does not read the module's instructions.
 
-Claude Code reads these files through `CLAUDE.md` wrappers that import them. `.claude/skills/plan-step/` and `.claude/agents/jpeg-recompress-reviewer.md` wrap `docs/dev/plan-step.md` and the review checklist. `.claude/settings.json` holds shared permissions; personal overrides go in `.claude/settings.local.json`, which git ignores.
+Claude Code reads these files through `CLAUDE.md` wrappers that import them. `.claude/skills/plan-step/` wraps `docs/dev/plan-step.md`; the subagents in `.claude/agents/` are its roles and set each role's model: `implementer` (sonnet), `verifier` (haiku) and `jpeg-recompress-reviewer` (opus, wraps the review checklist). `.claude/settings.json` holds shared permissions; personal overrides go in `.claude/settings.local.json`, which git ignores.
 
 ## Working through a plan
 

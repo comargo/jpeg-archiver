@@ -4,38 +4,69 @@ Arguments: the plan file, then optionally the step (a number such as `3` or `1а
 
 Go through the stages in order. **STOP** marks a point where you wait for the user's answer. Do not skip a stage: if one does not apply, say so in the report.
 
+## Roles
+
+The main session is the **orchestrator**. It hands the heavy work to subagents and keeps its own context small, so that the whole step fits in one session.
+
+- **Orchestrator** (the main session). Owns every STOP and every exchange with the user, the scope, the decisions, the plan's "do not change" list, the commit, the plan file, the tracking issue, the report and the next session. It does not write code. It does not read build or test logs or whole source files: it works from the subagents' reports, `git diff --stat`, the diff of a single file, and the specific lines a decision needs.
+- **Implementer**. Writes the code, the tests and the stage 5 rule updates. One implementer works through the whole step: for a fix, the orchestrator resumes it with a message instead of starting a new one, so it keeps its context. It never asks the user anything: when it needs a decision it stops and returns the question to the orchestrator.
+- **Verifier**. Runs `scripts/check.sh` (and `actionlint` if the step changed `.github/workflows/`). It changes nothing and returns pass or fail with the failing lines only.
+- **Reviewer**. Gets the step's diff, the step's text from the plan and the review checklist, but not the implementer's report or conclusions, so its review is not anchored on them. A new reviewer each round.
+
+Models: the implementer gets a mid-tier model by default; for a step that changes the recompression algorithm or the similarity metric, the orchestrator may give it the strongest model and says so at the stage 1 STOP. The verifier gets the cheapest model, the reviewer the strongest.
+
+In Claude Code the roles are the subagents in `.claude/agents/`: `implementer` (sonnet; pass `model: opus` for an algorithm step), `verifier` (haiku) and `jpeg-recompress-reviewer` (opus). Resume the implementer with `SendMessage` to its id.
+
+### Briefing the implementer
+
+The implementer knows only what the brief says. Give it: the repository, branch and working directory; the step's text from the plan and the approved scope; the "do not change" list; every decision already made, with the user's answers; the files and `AGENTS.md` to read; and what to return. Ask it to return, in at most 30 lines:
+
+- the changed files, one line each on what changed;
+- the tests it added and which bug or behaviour each covers;
+- anything it left out or did differently from the brief, and why;
+- open questions, each with the options it sees.
+
+It must not commit, push, change the plan file or touch files outside the scope. It may build and run single tests while working, but the full check is the verifier's.
+
+### Questions from the implementer
+
+When the implementer returns a question, answer it from the plan, the approved scope and the user's earlier answers. If they do not cover it (a bug outside the step, a departure from the plan, an uncovered decision), **STOP**: put the question to the user, then resume the implementer with the answer. Never fix such a problem quietly.
+
 ## 1. Read and scope
 - Read every `AGENTS.md` file, every file in `docs/dev/` and the whole plan, including "do not change", decisions and verification.
 - Check the branch and `git status`. Work on the branch the plan names, and do not touch changes that are not yours.
-- **STOP:** state the step's scope in a few lines: what you will change, which plan items you leave out, and any open decisions or contradictions between the plan and the code. Wait for the user's go-ahead.
+- To find contradictions between the plan and the code, search the code (`grep`, a few lines around a match) instead of reading whole files; for a wide question, send an exploring subagent and keep only its conclusion.
+- **STOP:** state the step's scope in a few lines: what will change, which plan items you leave out, the implementer's model, and any open decisions or contradictions between the plan and the code. Wait for the user's go-ahead.
 
-## 2. Implement
-- Do only this step and do not start the next one. Keep to the plan's "do not change" list.
-- **STOP whenever** you find a bug outside the step, need to depart from the plan, or a decision is not covered by it. Describe the problem and ask. Do not fix it quietly.
+## 2–4. Implement, verify, review
 
-## 3. Verify
-Run every check in the "Checking a change" section of `docs/dev/build.md` as it stands on the working branch; do not replace it with your own list. If the step changes `.github/workflows/`, also run `actionlint`. Fix what fails in this step's code. A failure outside the step stops you as in stage 2. If the step affects a platform this session cannot run (for example Windows from Linux), say in the report that it was not checked.
+These stages run as one loop of at most **3 rounds**. Before the first round, note the commit the step starts from (`git rev-parse HEAD`): it is the base of the step's diff.
 
-## 4. Review
-Review this step's diff against the project's review checklist for the changed modules (`docs/dev/review-*.md`, at present `review-jpeg-recompress.md` for the library and its callers; in Claude Code, run the `jpeg-recompress-reviewer` subagent, which follows it). Fix confirmed problems that are within the step and verify again. Problems outside the step stop you as in stage 2. If no checklist covers the change, say so.
+Each round:
+
+1. **Implement.** Round 1: start the implementer with the brief. Later rounds: resume it with the verifier's failing lines or the confirmed review findings, nothing more. Check its report and `git diff --stat <base>` against the scope and the "do not change" list, and answer its questions as above.
+2. **Verify.** Start the verifier with the working directory and the base commit. It runs every check of the "Checking a change" section of `docs/dev/build.md` through `scripts/check.sh`; do not replace it with your own list. If the step changes `.github/workflows/`, tell it to run `actionlint` as well. If verification fails, the round ends here and the failing lines go to the implementer in the next round. A failure outside the step stops you as an implementer question does. If the step affects a platform this session cannot run (for example Windows from Linux), say in the report that it was not checked.
+3. **Review.** Start a new reviewer with the base commit, the step's text and the review checklist for the changed modules (`docs/dev/review-*.md`; at present `review-jpeg-recompress.md` for the library and its callers). For each finding, decide whether it is real and within the step, reading only the lines it names. Real findings within the step go to the implementer in the next round. Findings outside the step stop you as an implementer question does. If no checklist covers the change, say so and skip the review.
+
+The loop ends with a round that passes verification and whose review has no real findings within the step. If it has not ended after round 3, **STOP**: report what still fails or which findings remain, and ask the user how to go on. Do not start a fourth round without the user's answer.
 
 ## 5. Rules
-Update the root `AGENTS.md`, `docs/dev/` and the `AGENTS.md` of every module the step changed, so that they describe the code as it now is (a new module's `AGENTS.md` needs the `CLAUDE.md` wrapper the root `AGENTS.md` describes). Update the review checklist if its target moved. Do not leave this for a later step.
+The root `AGENTS.md`, `docs/dev/` and the `AGENTS.md` of every module the step changed must describe the code as it now is (a new module's `AGENTS.md` needs the `CLAUDE.md` wrapper the root `AGENTS.md` describes); update the review checklist if its target moved. The implementer makes these changes: put them in the brief, or resume it for them. Read the diff of these files yourself, because they are short and they are the instructions for later steps. If this happens after the loop and touches anything but documentation, run the verifier again. Do not leave this for a later step.
 
 ## 6. Commit
 - **STOP:** show the list of changed files and the commit message, and wait for the user's approval. If the plan file is tracked in git, say that stage 7 will commit its update too.
-- Make one or more commits. Each one must build, and each message ends with `Part of #<issue>`. Do not push or open a PR unless the user asks.
+- Make one or more commits yourself. Each one must build, and each message ends with `Part of #<issue>`. Do not push or open a PR unless the user asks.
 
 ## 7. Mark the step in the plan
 In the plan file, mark the step as done with the commit hashes and note anything it moved to a later step. If the plan file is tracked in git, commit this change on its own, with a message ending in `Part of #<issue>`.
 
 ## 8. Report
-Report briefly: what was done, the commits, the verification results (with failures and skipped checks), the review findings, which bugs were fixed and anything left open.
+Report briefly: what was done, the commits, the number of loop rounds, the verification results (with failures and skipped checks), the review findings, which bugs were fixed and anything left open.
 
 ## 9. Issue
 **STOP:** show what you would mark in the tracking issue (the step and the fixed bugs). Only with the user's consent, read the issue body again with `gh issue view <issue> --json body` right before editing, change only those lines in that fresh copy, and write it with `gh issue edit <issue> --body-file …`.
 
 ## 10. Next session
-Do not suggest the next session until every check of this step has passed: the stage 3 checks and, if the branch was pushed, every check on its pull request (CI and automated review). Wait for checks that are still running. A failure is handled as in stage 3, and a new review finding as in stage 4.
+Do not suggest the next session until every check of this step has passed: the verification of stages 2–4 and, if the branch was pushed, every check on its pull request (CI and automated review). Wait for checks that are still running. A failure there goes back to the implementer as a verification failure, and a new review finding as a review finding; these rounds count towards the limit of 3.
 
 If this was the plan's last step, report that the plan is complete and suggest no next session. Otherwise suggest the next step as a new session (suggest-session tool; otherwise a ready-to-paste prompt). Do not start it here, even if the user agrees. The prompt must stand on its own and begin with `/plan-step <plan-file> <next step>` (in Claude Code; for another tool, a request to follow `docs/dev/plan-step.md` for that step). It must name the repository and branch, the step to do and the next one not to start, what must not change, the done criteria, and what to propose at the end.
