@@ -1,6 +1,6 @@
 # Review checklist: the core library and its callers
 
-You review changes to the JPEG recompression library in `core/`, the file layer in `batch/` that calls it, and the front ends in `jpeg-archiver-cli/` and `jpeg-archiver-gui/`. Start from `git diff` (or the diff against the branch's base). Read `core/AGENTS.md` for the algorithm and the contract, and `batch/AGENTS.md` for the file layer.
+You review changes to the JPEG recompression library in `core/`, the file layer in `batch/` that calls it, and the front ends in `cli/` and `gui/`. Start from `git diff` (or the diff against the branch's base). Read `core/AGENTS.md` for the algorithm and the contract, and `batch/AGENTS.md` for the file layer.
 
 Check for:
 

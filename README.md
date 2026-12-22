@@ -1,6 +1,6 @@
 # JPEG archiver
 
-GUI front-end for the jpeg-archive utility: recompresses JPEG files to the lowest quality that still meets a perceptual-similarity (SSIM) target.
+A GUI and a command-line tool that recompress JPEGs to the lowest quality that still meets a perceptual-similarity (SSIM) target. They re-implement the `jpeg-recompress` algorithm of the jpeg-archive project in-process on libjpeg-turbo.
 
 ## Building
 
@@ -18,7 +18,7 @@ cmake --build --preset conan-debug
 ctest --preset conan-debug --output-on-failure
 ```
 
-The binaries are `build/Debug/jpeg-archiver-gui/jpeg-archiver` (GUI) and `build/Debug/jpeg-archiver-cli/jpeg-archiver-cli` (CLI). For a release build use `-s build_type=Release` and the `conan-release` preset.
+The binaries are `build/Debug/gui/jpeg-archiver` (GUI) and `build/Debug/cli/jpeg-archiver-cli` (CLI). For a release build use `-s build_type=Release` and the `conan-release` preset.
 
 With MSVC (a multi-config generator) the configure preset is `conan-default`, and the build and test presets are `conan-debug` / `conan-release`. The profile that `conan profile detect` creates for MSVC uses C++14, which is too old for GoogleTest: add `-s compiler.cppstd=17` to `conan install`.
 

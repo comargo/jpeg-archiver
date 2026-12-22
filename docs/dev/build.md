@@ -7,7 +7,7 @@ conan install . --build=missing -s build_type=Debug
 cmake --preset conan-debug
 cmake --build --preset conan-debug
 ctest --preset conan-debug --output-on-failure
-# binaries: build/Debug/jpeg-archiver-gui/jpeg-archiver, build/Debug/jpeg-archiver-cli/jpeg-archiver-cli
+# binaries: build/Debug/gui/jpeg-archiver, build/Debug/cli/jpeg-archiver-cli
 ```
 
 `cmake_layout` puts each build type in `build/<BuildType>/`, with the toolchain in `build/<BuildType>/generators/conan_toolchain.cmake`. `conan` may not be on `PATH`: check `conan --version` first, and if it is missing ask before installing it (a virtualenv in the scratchpad works; set `CONAN_HOME` there too to keep the user's `~/.conan2` untouched).

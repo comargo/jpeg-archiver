@@ -1,4 +1,4 @@
-# jpeg-archiver-gui
+# gui (`jpeg-archiver`, `jpeg-archiver-gui-lib`)
 
 A Qt 6 / C++23 dialog built with AUTOMOC, AUTOUIC and AUTORCC. All sources except `main.cpp` form the static library `jpeg-archiver-gui-lib` (the icons' `.qrc` is initialised in the `MainDialog` constructor, since a static library may drop it); the executable `jpeg-archiver` only adds `main.cpp`, and `gui_tests` links the library. The GUI calls the batch layer (`scan()`, `processFile()`), never `core::recompress()`.
 
