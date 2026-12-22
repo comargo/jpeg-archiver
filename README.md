@@ -60,7 +60,7 @@ Start `jpeg-archiver` (`build/Debug/gui/jpeg-archiver` after a build). The dialo
 - Strip metadata: drop metadata except the colour profile, density and orientation.
 - Overwrite existing files: off by default, unlike the CLI, which always replaces. An existing output is then kept (the file is reported as an error). Processing in place (output equal to input) needs it.
 
-The last folders and the Overwrite choice are remembered. The log shows one row per file: `DONE` (recompressed), `COPY` (copied unchanged) or `ERR` (nothing written), with the sizes. Closing the window during a run asks for confirmation and then stops the run.
+The last folders and the Overwrite choice are remembered. The log shows one row per file: `DONE` (recompressed), `COPY` (copied unchanged) or `ERR` (nothing written), with the sizes (an `ERR` row has no new size or ratio, and shows the original size when it is known). Closing the window during a run asks for confirmation; after that no new files start, the files already being processed finish (and are written), and then the window closes.
 
 ## Command line
 
@@ -70,7 +70,7 @@ jpeg-archiver-cli <input> <output> [attempts]
 
 `<input>` is a JPEG file or a directory. A directory is processed recursively (`.jpg` and `.jpeg` in any letter case) into the same tree under `<output>`; a file goes to `<output>`, or into it if it is an existing directory. An `<output>` that ends in a path separator (`out/`) is a directory even if it does not exist yet. Missing output directories are created and existing output files are replaced. Each file prints one line to stderr: `DONE` (recompressed, with the chosen quality), `COPY` (copied unchanged: already processed, no gain or unsupported) or `ERR` (nothing written). A file that was already recompressed by this tool (it carries a marker comment) is copied unchanged. The exit code is 1 if any file failed and for wrong usage (fewer than two arguments).
 
-`[attempts]` is the number of steps of the quality search (default 6; the last one is the final encode). A value that is not a whole number of at least 1 keeps the default. Everything else is fixed: JPEG quality between 40 and 95, SSIM as the metric, the Medium target, metadata kept, progressive output.
+`[attempts]` is the maximum number of steps of the quality search (default 6; the last step is the final encode, and the search ends earlier when the quality bounds meet). A value that is not a whole number of at least 1 keeps the default. Everything else is fixed: JPEG quality between 40 and 95, SSIM as the metric, the Medium target, metadata kept, progressive output.
 
 ## Development
 
