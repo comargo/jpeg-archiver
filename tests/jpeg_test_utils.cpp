@@ -323,11 +323,17 @@ void writeFile(const std::filesystem::path& path, const Bytes& data)
 RunResult runCli(const std::filesystem::path& in, const std::filesystem::path& out,
                  const std::filesystem::path& workDir, int attempts)
 {
+    return runCli(in, out, workDir, attempts > 0 ? std::to_string(attempts) : std::string());
+}
+
+RunResult runCli(const std::filesystem::path& in, const std::filesystem::path& out,
+                 const std::filesystem::path& workDir, const std::string& attemptsArg)
+{
     const std::filesystem::path errPath = workDir / "stderr.txt";
     auto quote = [](const std::string& s) { return "\"" + s + "\""; };
     std::string cmd = quote(JPEG_ARCHIVER_CLI) + " " + quote(in.string()) + " " + quote(out.string());
-    if(attempts > 0)
-        cmd += " " + std::to_string(attempts);
+    if(!attemptsArg.empty())
+        cmd += " " + quote(attemptsArg);
     cmd += " 2> " + quote(errPath.string());
 #ifdef _WIN32
     cmd = "\"" + cmd + "\"";  // cmd.exe strips the outer quotes

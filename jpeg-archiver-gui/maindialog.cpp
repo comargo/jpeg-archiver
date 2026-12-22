@@ -215,7 +215,10 @@ bool MainDialog::processFile(const QString &inPath, const QString &outPath,
         errorString = outputJpeg.errorString();
         return false;
     }
-    outputJpeg.write(outputBuffer);
+    if (outputJpeg.write(outputBuffer) != outputBuffer.size() || !outputJpeg.flush()) {
+        errorString = outputJpeg.errorString();
+        return false;
+    }
     inSize = static_cast<int>(inputBuffer.size());
     outSize = static_cast<int>(outputBuffer.size());
 

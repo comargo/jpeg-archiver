@@ -1,6 +1,7 @@
 #include "metric.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstddef>
 
@@ -26,6 +27,9 @@ std::optional<double> compare(std::span<const unsigned char> reference,
 {
     const auto size = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
     if(width <= 0 || height <= 0 || reference.size() != size || distorted.size() != size)
+        return std::nullopt;
+    // iqa computes buffer sizes as int (w * h * sizeof(float)).
+    if(size > static_cast<std::size_t>(INT_MAX) / sizeof(float))
         return std::nullopt;
 
     float value = INFINITY;

@@ -3,6 +3,7 @@
 // COPY (the input was copied unchanged) or ERR.
 #include <recompressor.h>
 
+#include <charconv>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -11,6 +12,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace core = jpeg_archiver::core;
@@ -91,6 +94,11 @@ bool processFile(const char* inPath, const char* outPath, int attempts)
 
     // Every outcome but Recompressed leaves the file as it is: copy it.
     const Bytes& output = result->outcome == core::Outcome::Recompressed ? result->data : *input;
+    // The status is printed only once the output is written.
+    if(!writeFile(outPath, output, error)) {
+        report(std::format("ERR  {} {}\n", inPath, error));
+        return false;
+    }
     if(result->outcome == core::Outcome::Recompressed) {
         report(std::format("DONE {}, q={}, original={}, new={}, ratio={}%\n", inPath, result->quality,
                            input->size(), output.size(), 100 * output.size() / input->size()));
@@ -98,12 +106,19 @@ bool processFile(const char* inPath, const char* outPath, int attempts)
     else {
         report(std::format("COPY {}\n", inPath));
     }
-
-    if(!writeFile(outPath, output, error)) {
-        report(std::format("ERR  {} {}\n", inPath, error));
-        return false;
-    }
     return true;
+}
+
+// Parses a positive number; anything else (0, junk, out of range) gives 0,
+// which keeps the default.
+int parseAttempts(const char* text)
+{
+    const std::string_view s(text);
+    int value = 0;
+    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), value);
+    if(ec != std::errc() || end != s.data() + s.size() || value < 1)
+        return 0;
+    return value;
 }
 
 }  // namespace
@@ -117,8 +132,13 @@ int main(int argc, char* argv[])
         return EXIT_FAILURE;
     }
 
-    // 0 or anything that is not a positive number keeps the default.
-    const int attempts = argc >= 4 ? std::atoi(argv[3]) : 0;
+    const int attempts = argc >= 4 ? parseAttempts(argv[3]) : 0;
 
-    return processFile(argv[1], argv[2], attempts) ? EXIT_SUCCESS : EXIT_FAILURE;
+    try {
+        return processFile(argv[1], argv[2], attempts) ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    catch(const std::exception& e) {  // std::bad_alloc while reading the input
+        std::fprintf(stderr, "ERR  %s %s\n", argv[1], e.what());
+        return EXIT_FAILURE;
+    }
 }

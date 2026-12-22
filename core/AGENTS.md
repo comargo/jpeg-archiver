@@ -26,7 +26,7 @@ Do not change the order of qualities this search visits, the default targets in 
 ## Return contract
 
 - `std::expected<Result, Error>`; `recompress` is `noexcept`.
-- `Error`: `InvalidOptions` (out-of-range `Options`), `JpegError` (not a JPEG, corrupt or truncated data), `OutOfMemory`.
+- `Error`: `InvalidOptions` (quality range outside 1–100 or reversed, `attempts < 1`, a `target` that is not finite or above 1, an unknown method; `defaultTarget()` returns NaN for an invalid enum, so it ends up here), `JpegError` (not a JPEG, corrupt or truncated data), `OutOfMemory`.
 - `Result::quality` and `Result::data` are set only for `Outcome::Recompressed`, and then `data.size()` is smaller than the input. For `AlreadyProcessed`, `NoGain` and `Unsupported` they are `0` and empty: the core never returns a copy of the input, the caller copies it if it wants to.
 
 ## Errors

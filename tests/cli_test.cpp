@@ -169,6 +169,29 @@ TEST_F(CliTest, NoGainIsReportedAsCopy)
     EXPECT_TRUE(readFile(dir_ / "out.jpg") == input);
 }
 
+// Old: the status was printed before the output was written, so a failed
+// write showed DONE followed by ERR.
+TEST_F(CliTest, WriteFailureReportsOnlyErr)
+{
+    writeFile(dir_ / "in.jpg", encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98));
+    const RunResult r = runCli(dir_ / "in.jpg", dir_ / "missing-dir" / "out.jpg", dir_);
+    EXPECT_EQ(r.exitCode, 1) << r.stderrText;
+    EXPECT_EQ(r.stderrText.rfind("ERR", 0), 0u) << r.stderrText;
+    EXPECT_EQ(r.stderrText.find("DONE"), std::string::npos) << r.stderrText;
+}
+
+// Old: atoi() took the numeric prefix, so "2x" meant 2 attempts.
+TEST_F(CliTest, InvalidAttemptsKeepTheDefault)
+{
+    // smooth_320x240_q100 below: q=95 with the default 6 attempts, q=81 with 2.
+    writeFile(dir_ / "in.jpg", encodeJpeg(makeImage(Pattern::Smooth, 320, 240, 10), 100));
+    for(const char* arg : {"2x", "abc", "-2", "99999999999"}) {
+        const RunResult r = runCli(dir_ / "in.jpg", dir_ / "out.jpg", dir_, std::string(arg));
+        ASSERT_EQ(r.exitCode, 0) << arg << ": " << r.stderrText;
+        EXPECT_EQ(parseQuality(r.stderrText), 95) << arg << ": " << r.stderrText;
+    }
+}
+
 // The quality the search picks for a fixed set of images, recorded from the
 // current implementation. A change here means the search itself changed.
 struct QualityCase {

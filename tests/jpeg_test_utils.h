@@ -87,6 +87,10 @@ struct RunResult {
 RunResult runCli(const std::filesystem::path& in, const std::filesystem::path& out,
                  const std::filesystem::path& workDir, int attempts = 0);
 
+// The same with the attempts argument passed verbatim.
+RunResult runCli(const std::filesystem::path& in, const std::filesystem::path& out,
+                 const std::filesystem::path& workDir, const std::string& attemptsArg);
+
 // Extracts N from "q=N" in the CLI output, or -1 if absent.
 int parseQuality(const std::string& text);
 

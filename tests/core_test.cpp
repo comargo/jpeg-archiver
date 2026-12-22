@@ -9,6 +9,8 @@
 #include <jpeglib.h>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -124,6 +126,28 @@ TEST(CoreRecompress, InvalidOptionsAreAnError)
     options.qualityMin = 90;
     options.qualityMax = 80;
     r = core::recompress(input, options);
+    ASSERT_FALSE(r);
+    EXPECT_EQ(r.error().code, core::ErrorCode::InvalidOptions);
+}
+
+TEST(CoreRecompress, InvalidTargetIsAnError)
+{
+    const Bytes input = encodeJpeg(makeImage(Pattern::Shapes, 64, 64, 1), 90);
+    for(double target : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), 1.5}) {
+        core::Options options;
+        options.target = target;
+        auto r = core::recompress(input, options);
+        ASSERT_FALSE(r) << target;
+        EXPECT_EQ(r.error().code, core::ErrorCode::InvalidOptions) << target;
+    }
+}
+
+TEST(CoreRecompress, InvalidQualityGivesAnInvalidTarget)
+{
+    core::Options options;
+    options.target = core::defaultTarget(static_cast<core::Quality>(4), core::Method::Ssim);
+    EXPECT_TRUE(std::isnan(options.target));
+    auto r = core::recompress(encodeJpeg(makeImage(Pattern::Shapes, 64, 64, 1), 90), options);
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error().code, core::ErrorCode::InvalidOptions);
 }
@@ -342,6 +366,15 @@ TEST(CoreRecompress, ShortCommentIsNotProcessed)
     const Bytes input = encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98,
                                    {{JPEG_COM, bytesOf(prefix)}});
     EXPECT_EQ(recompressOk(input).outcome, core::Outcome::Recompressed);
+}
+
+TEST(CoreRecompress, EmptyMarkersAreAccepted)
+{
+    const Bytes input = encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98,
+                                   {{JPEG_COM, {}}, {JPEG_APP0 + 5, {}}});
+    const core::Result r = recompressOk(input);
+    ASSERT_EQ(r.outcome, core::Outcome::Recompressed);
+    EXPECT_EQ(countMarkers(inspectJpeg(r.data), JPEG_APP0 + 5), 1);
 }
 
 TEST(CoreRecompress, CommentWithSuffixIsProcessed)

@@ -5,6 +5,7 @@
 #include "metric.h"
 
 #include <algorithm>
+#include <cmath>
 #include <new>
 
 namespace jpeg_archiver::core {
@@ -44,6 +45,11 @@ std::optional<Error> validate(const Options& o)
         return Error{ErrorCode::InvalidOptions, "qualityMin and qualityMax must satisfy 1 <= min <= max <= 100"};
     if(o.attempts < 1)
         return Error{ErrorCode::InvalidOptions, "attempts must be at least 1"};
+    // NaN would make every trial "meet" the target; above 1 none can.
+    if(!std::isfinite(o.target) || o.target > 1.0)
+        return Error{ErrorCode::InvalidOptions, "target must be a finite number not above 1"};
+    if(o.method != Method::Ssim && o.method != Method::MsSsim)
+        return Error{ErrorCode::InvalidOptions, "unknown method"};
     return std::nullopt;
 }
 

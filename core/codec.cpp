@@ -1,6 +1,7 @@
 #include "codec.h"
 
 #include <climits>
+#include <cstdint>
 #include <cstring>
 
 namespace jpeg_archiver::core {
@@ -99,7 +100,15 @@ ErrorManager::ErrorManager() : jpeg_error_mgr{}
 DecompressStruct::DecompressStruct() : jpeg_decompress_struct{}
 {
     err = &errorManager_;
-    jpeg_create_decompress(this);
+    try {
+        jpeg_create_decompress(this);
+    }
+    catch(...) {
+        // The destructor does not run for a failed constructor; free what
+        // libjpeg allocated before it failed (a no-op without a memory manager).
+        jpeg_destroy_decompress(this);
+        throw;
+    }
 }
 
 DecompressStruct::~DecompressStruct()
@@ -110,7 +119,13 @@ DecompressStruct::~DecompressStruct()
 CompressStruct::CompressStruct() : jpeg_compress_struct{}
 {
     err = &errorManager_;
-    jpeg_create_compress(this);
+    try {
+        jpeg_create_compress(this);
+    }
+    catch(...) {
+        jpeg_destroy_compress(this);  // see DecompressStruct
+        throw;
+    }
 }
 
 CompressStruct::~CompressStruct()
@@ -137,8 +152,12 @@ SourceInfo readHeader(std::span<const unsigned char> jpeg)
     info.xDensity = dinfo.X_density;
     info.yDensity = dinfo.Y_density;
     info.sawAdobe = dinfo.saw_Adobe_marker;
-    for(jpeg_saved_marker_ptr m = dinfo.marker_list; m != nullptr; m = m->next)
-        info.markers.push_back({m->marker, std::vector<unsigned char>(m->data, m->data + m->data_length)});
+    for(jpeg_saved_marker_ptr m = dinfo.marker_list; m != nullptr; m = m->next) {
+        Marker marker{m->marker, {}};
+        if(m->data_length > 0)
+            marker.data.assign(m->data, m->data + m->data_length);
+        info.markers.push_back(std::move(marker));
+    }
     return info;
 }
 
@@ -155,6 +174,9 @@ Pixels decode(std::span<const unsigned char> jpeg, J_COLOR_SPACE outColorSpace)
     pixels.height = static_cast<int>(dinfo.output_height);
     pixels.components = dinfo.output_components;
     const std::size_t rowStride = std::size_t{dinfo.output_width} * static_cast<std::size_t>(dinfo.output_components);
+    // JDIMENSION is up to 65500, so the size can exceed SIZE_MAX on 32-bit.
+    if(dinfo.output_height != 0 && rowStride > SIZE_MAX / dinfo.output_height)
+        throw JpegException("Image is too large");
     pixels.data.resize(rowStride * dinfo.output_height);
     while(dinfo.output_scanline < dinfo.output_height) {
         JSAMPROW row = pixels.data.data() + std::size_t{dinfo.output_scanline} * rowStride;
