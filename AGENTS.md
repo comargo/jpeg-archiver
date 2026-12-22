@@ -21,7 +21,7 @@ Three CMake targets, configured from the top-level `CMakeLists.txt`:
 - `docs/dev/plan-step.md`: the fixed stages for one step of a multi-step plan.
 - `docs/dev/review-jpeg-recompress.md`: the review checklist for the library and its callers.
 
-Put a new module-specific instruction in that module's `AGENTS.md`, not here.
+Put a new module-specific instruction in that module's `AGENTS.md`, not here. A module that gets its first `AGENTS.md` also needs a `CLAUDE.md` next to it containing only `@AGENTS.md`; without it Claude Code does not read the module's instructions.
 
 Claude Code reads these files through `CLAUDE.md` wrappers that import them. `.claude/skills/plan-step/` and `.claude/agents/jpeg-recompress-reviewer.md` wrap `docs/dev/plan-step.md` and the review checklist. `.claude/settings.json` holds shared permissions; personal overrides go in `.claude/settings.local.json`, which git ignores.
 

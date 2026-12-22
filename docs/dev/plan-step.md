@@ -20,7 +20,7 @@ Run every check in the "Checking a change" section of `docs/dev/build.md` as it 
 Review this step's diff against the project's review checklist for the changed modules (`docs/dev/review-*.md`, at present `review-jpeg-recompress.md` for the library and its callers; in Claude Code, run the `jpeg-recompress-reviewer` subagent, which follows it). Fix confirmed problems that are within the step and verify again. Problems outside the step stop you as in stage 2. If no checklist covers the change, say so.
 
 ## 5. Rules
-Update the root `AGENTS.md`, `docs/dev/` and the `AGENTS.md` of every module the step changed, so that they describe the code as it now is. Update the review checklist if its target moved. Do not leave this for a later step.
+Update the root `AGENTS.md`, `docs/dev/` and the `AGENTS.md` of every module the step changed, so that they describe the code as it now is (a new module's `AGENTS.md` needs the `CLAUDE.md` wrapper the root `AGENTS.md` describes). Update the review checklist if its target moved. Do not leave this for a later step.
 
 ## 6. Commit
 - **STOP:** show the list of changed files and the commit message, and wait for the user's approval. If the plan file is tracked in git, say that stage 7 will commit its update too.
