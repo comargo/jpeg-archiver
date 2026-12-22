@@ -7,10 +7,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <latch>
+#include <stop_token>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #ifndef _WIN32
@@ -291,6 +295,75 @@ TEST_F(BatchTest, ScanReportsBrokenJpegLink)
     EXPECT_EQ(relativeInputs(r, in), expected);
     ASSERT_EQ(r.errors.size(), 1u); // broken.txt does not count
     EXPECT_EQ(r.errors[0].path, in / "broken.jpg");
+}
+
+// Issue #22: a stop requested before the scan gives nothing, whatever the
+// input: no jobs, no errors (not even for a missing input), `stopped` set.
+// A token that is never stopped changes nothing.
+TEST_F(BatchTest, ScanStoppedBeforeStartGivesNothing)
+{
+    const fs::path in = dir_ / "in";
+    fs::create_directories(in / "sub");
+    writeFile(in / "a.jpg", Bytes{1});
+    writeFile(in / "sub" / "b.jpg", Bytes{1});
+
+    std::stop_source stop;
+    const batch::ScanResult running = batch::scan(in, dir_ / "out", stop.get_token());
+    EXPECT_FALSE(running.stopped);
+    EXPECT_EQ(relativeInputs(running, in), (std::vector<std::string>{"a.jpg", "sub/b.jpg"}));
+
+    stop.request_stop();
+    for (const fs::path &input : {in, in / "a.jpg", dir_ / "missing"}) {
+        const batch::ScanResult r = batch::scan(input, dir_ / "out", stop.get_token());
+        EXPECT_TRUE(r.stopped) << input;
+        EXPECT_TRUE(r.jobs.empty()) << input;
+        EXPECT_TRUE(r.errors.empty()) << input;
+    }
+}
+
+// Issue #22: a stop requested from another thread while the tree is walked
+// ends the walk; a stopped scan never hands back a partial job list. Which
+// of the two outcomes a run gets depends on timing, so both are checked.
+TEST_F(BatchTest, ScanStoppedDuringTheWalkGivesNoPartialList)
+{
+    const fs::path in = dir_ / "in";
+    constexpr int dirs = 40;
+    constexpr int filesPerDir = 50;
+    for (int d = 0; d < dirs; ++d) {
+        const fs::path sub = in / ("d" + std::to_string(d));
+        fs::create_directories(sub);
+        for (int f = 0; f < filesPerDir; ++f)
+            writeFile(sub / ("f" + std::to_string(f) + ".jpg"), Bytes{1});
+    }
+    constexpr std::size_t all = std::size_t{dirs} * filesPerDir;
+    const auto begin = std::chrono::steady_clock::now();
+    ASSERT_EQ(batch::scan(in, dir_ / "out").jobs.size(), all);
+    const auto whole = std::chrono::steady_clock::now() - begin;
+
+    // The stop comes at spread points of a whole walk's time, so that most
+    // rounds stop in the middle of it.
+    constexpr int rounds = 10;
+    int stopped = 0;
+    for (int round = 0; round < rounds; ++round) {
+        std::stop_source stop;
+        std::latch started(1);
+        std::jthread stopper([&] {
+            started.wait();
+            std::this_thread::sleep_for(whole * round / rounds);
+            stop.request_stop();
+        });
+        started.count_down();
+        const batch::ScanResult r = batch::scan(in, dir_ / "out", stop.get_token());
+        if (r.stopped) {
+            ++stopped;
+            EXPECT_TRUE(r.jobs.empty()) << round;
+            EXPECT_TRUE(r.errors.empty()) << round;
+        } else {
+            EXPECT_EQ(r.jobs.size(), all) << round;
+        }
+    }
+    // Not asserted (timing): most rounds are expected to be stopped.
+    RecordProperty("stopped_rounds", stopped);
 }
 
 // Sourcery review of PR #8: a FIFO input blocked the read forever (and a

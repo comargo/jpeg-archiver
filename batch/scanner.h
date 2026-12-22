@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,7 @@ struct ScanResult
 {
     std::vector<Job> jobs; // sorted by input path
     std::vector<ScanError> errors;
+    bool stopped = false; // the scan was stopped: no jobs and no errors
 };
 
 // True for ".jpg" and ".jpeg" in any letter case.
@@ -43,6 +45,15 @@ bool hasJpegExtension(const std::filesystem::path &path);
 //
 // A missing input, or an output that exists and is not a directory for a
 // directory input, gives a ScanError and no jobs.
-ScanResult scan(const std::filesystem::path &input, const std::filesystem::path &output) noexcept;
+//
+// `stop` is checked before the scan, before each directory and between
+// directory entries. Once a stop is requested, scan() returns soon (after the
+// file system call it is in) with `stopped` set, no jobs and no errors, never
+// a partial list. A stop that comes before the walk starts (or for a file
+// input) or after it ends may be ignored: the result is then the normal one.
+// The default token never stops.
+ScanResult scan(
+    const std::filesystem::path &input, const std::filesystem::path &output,
+    const std::stop_token &stop = {}) noexcept;
 
 } // namespace jpeg_archiver::batch

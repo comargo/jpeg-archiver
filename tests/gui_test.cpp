@@ -31,6 +31,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -50,19 +51,22 @@ bool waitUntil(const std::function<bool()> &condition, int timeoutMs = 30000)
     return condition();
 }
 
-// Holds a scan on its worker thread until released (or until a timeout, so
-// that a broken implementation fails instead of hanging).
+// Holds a scan on its worker thread until released, until the scan's stop is
+// requested (`stopSeen` tells which), or until a timeout, so that a broken
+// implementation fails instead of hanging.
 class ScanGate
 {
 public:
     static constexpr auto timeout = std::chrono::seconds(10);
     std::atomic<bool> entered = false;
+    std::atomic<bool> stopSeen = false;
 
-    void wait()
+    void wait(const std::stop_token &stop)
     {
         entered = true;
         std::unique_lock lock(m_mutex);
-        m_cv.wait_for(lock, timeout, [this] { return m_released; });
+        m_cv.wait_for(lock, stop, timeout, [this] { return m_released; });
+        stopSeen = stop.stop_requested();
     }
     void release()
     {
@@ -75,7 +79,7 @@ public:
 
 private:
     std::mutex m_mutex;
-    std::condition_variable m_cv;
+    std::condition_variable_any m_cv;
     bool m_released = false;
 };
 
@@ -156,15 +160,15 @@ public:
     }
 
 protected:
-    std::function<void()> scanHook() const override
+    std::function<void(const std::stop_token &)> scanHook() const override
     {
         if (!gate && !poolCheck)
             return {};
-        return [g = gate, p = poolCheck] {
+        return [g = gate, p = poolCheck](const std::stop_token &stop) {
             if (p)
                 p->record();
             if (g)
-                g->wait();
+                g->wait(stop);
         };
     }
     std::function<void()> jobHook() const override
@@ -834,11 +838,13 @@ TEST_F(GuiTest, ScanDoesNotBlockStart)
     EXPECT_TRUE(fs::exists(root / "out" / "sub" / "b.jpg"));
     EXPECT_TRUE(child<QDialogButtonBox>(d, "buttonBox")->button(QDialogButtonBox::Ok)->isEnabled());
     EXPECT_TRUE(child<QLineEdit>(d, "inputLineEdit")->isEnabled());
+    EXPECT_FALSE(d.gate->stopSeen); // a scan that is not abandoned is not stopped
 }
 
 // Issue #12: closing while scanning closes at once without asking (nothing is
 // written yet), and the scan's result is ignored: no rows, no files, no
-// message, no processing.
+// message, no processing. Issue #22: the scan is told to stop, so its worker
+// ends without the gate being released.
 TEST_F(GuiTest, CloseDuringScanIgnoresTheResult)
 {
     for (int i = 0; i < 5; ++i)
@@ -858,12 +864,12 @@ TEST_F(GuiTest, CloseDuringScanIgnoresTheResult)
     ASSERT_EQ(d.state(), MainDialog::State::Scanning);
     d.close();
     EXPECT_FALSE(visibleAtRunFinished); // closed before runFinished
-    d.gate->release();
     EXPECT_EQ(d.confirmCalls, 0);
     EXPECT_FALSE(d.isVisible());
     EXPECT_EQ(d.state(), MainDialog::State::Idle);
     EXPECT_EQ(d.runsFinished, 1);
     drainWorkers();
+    EXPECT_TRUE(d.gate->stopSeen);
     EXPECT_FALSE(processingStarted);
     EXPECT_EQ(d.runsFinished, 1);
     EXPECT_EQ(model(d)->rowCount(), 0);
@@ -871,13 +877,16 @@ TEST_F(GuiTest, CloseDuringScanIgnoresTheResult)
     EXPECT_TRUE(d.messages.isEmpty());
     EXPECT_TRUE(child<QLineEdit>(d, "inputLineEdit")->isEnabled());
 
-    // A refusal from an abandoned scan is not shown either.
-    d.gate = std::make_shared<ScanGate>();
+    // A refusal from an abandoned scan is not shown either, even when the
+    // scan has already ended and its `finished` is queued (the stop then
+    // comes too late to keep the refusal from being made).
+    d.gate.reset();
     fill(d, root / "missing", root / "out");
     d.show();
     start(d);
+    MainDialog::workerPool()->waitForDone(); // no processEvents: `finished` stays queued
+    ASSERT_EQ(d.state(), MainDialog::State::Scanning);
     d.close();
-    d.gate->release();
     drainWorkers();
     EXPECT_TRUE(d.messages.isEmpty());
     EXPECT_FALSE(d.isVisible());
@@ -907,7 +916,8 @@ TEST_F(GuiTest, AbandonedScanDoesNotReachTheNextRun)
 }
 
 // Destroying the dialog while scanning neither waits for the scan nor
-// crashes when the scan ends.
+// crashes when the scan ends. Issue #22: the scan is told to stop, so the
+// thread pool (which QApplication's destructor waits for) empties soon.
 TEST_F(GuiTest, DestroyingDuringScanIsSafe)
 {
     makeJpeg(root / "in" / "a.jpg");
@@ -924,8 +934,11 @@ TEST_F(GuiTest, DestroyingDuringScanIsSafe)
     }
     // A destructor waiting for the scan would wait for the gate's timeout.
     EXPECT_LT(timer.elapsed(), 5000);
-    gate->release();
+    // A scan that is not stopped would hold the pool until the gate's timeout.
+    timer.restart();
     drainWorkers();
+    EXPECT_LT(timer.elapsed(), 5000);
+    EXPECT_TRUE(gate->stopSeen);
     EXPECT_FALSE(fs::exists(root / "out"));
 }
 
@@ -993,7 +1006,8 @@ TEST_F(GuiTest, StopDuringProcessingKeepsTheDialogOpen)
 }
 
 // Issue #16: Stop while scanning asks, then abandons the scan at once and keeps
-// the dialog open; the scan's result is ignored.
+// the dialog open; the scan's result is ignored. Issue #22: the scan is told
+// to stop, so its worker ends without the gate being released.
 TEST_F(GuiTest, StopDuringScanKeepsTheDialogOpen)
 {
     makeJpegs(root / "in", 3, 64);
@@ -1013,8 +1027,8 @@ TEST_F(GuiTest, StopDuringScanKeepsTheDialogOpen)
     EXPECT_TRUE(d.isVisible());
     expectIdleControls(d);
     EXPECT_EQ(progressFormat(d), "Cancelled");
-    d.gate->release();
     drainWorkers();
+    EXPECT_TRUE(d.gate->stopSeen);
     EXPECT_FALSE(processingStarted);
     EXPECT_EQ(d.runsFinished, 1);
     EXPECT_EQ(model(d)->rowCount(), 0);
