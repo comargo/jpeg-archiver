@@ -9,6 +9,25 @@ project(jpeg-archiver
 
 option(BUILD_GUI "Build the Qt GUI (jpeg-archiver)" ON)
 option(BUILD_TESTS "Build the GoogleTest test suite" ON)
+# For the Windows packages (ZIP, NSIS): installs the Qt runtime (windeployqt),
+# the MSVC runtime and Qt's license, so that the install tree runs on a system
+# without Qt. A plain install is unchanged without it.
+option(JPEG_ARCHIVER_DEPLOY_QT "Install the Qt and MSVC runtime (Windows with BUILD_GUI only)" OFF)
+if(JPEG_ARCHIVER_DEPLOY_QT AND NOT (WIN32 AND BUILD_GUI))
+    message(FATAL_ERROR "JPEG_ARCHIVER_DEPLOY_QT needs Windows and BUILD_GUI=ON")
+endif()
+# The Windows packages are x64 only (the -win64 name, $PROGRAMFILES64).
+if(JPEG_ARCHIVER_DEPLOY_QT)
+    if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID)
+        set(jpeg_archiver_arch "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+    else()
+        set(jpeg_archiver_arch "${CMAKE_SYSTEM_PROCESSOR}")
+    endif()
+    string(TOUPPER "${jpeg_archiver_arch}" jpeg_archiver_arch)
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT jpeg_archiver_arch MATCHES "^(X64|AMD64|X86_64)$")
+        message(FATAL_ERROR "JPEG_ARCHIVER_DEPLOY_QT: the Windows packages are x64 only (target: ${jpeg_archiver_arch}, ${CMAKE_SIZEOF_VOID_P}-byte pointers)")
+    endif()
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
