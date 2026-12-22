@@ -13,3 +13,5 @@ CTestTestfile.cmake
 # Claude Code: personal settings and worktrees
 .claude/settings.local.json
 .claude/worktrees/
+# Conan
+CMakeUserPresets.json

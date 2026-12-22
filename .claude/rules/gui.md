@@ -5,7 +5,7 @@ paths:
 
 # jpeg-archiver-gui
 
-A Qt 6 / C++17 dialog built with AUTOMOC, AUTOUIC and AUTORCC. The executable target is `jpeg-archiver`.
+A Qt 6 / C++23 dialog built with AUTOMOC, AUTOUIC and AUTORCC. The executable target is `jpeg-archiver`.
 
 - `Config` wraps `jpeg_recompress_config_t` together with GUI-only settings such as overwrite, and converts implicitly to the C struct. Changing the quality or the method recomputes `target` from `jr_get_default_target()`.
 - `MainDialog::scanDirs` walks the input directory recursively for `*.jpg`, `*.jpeg` and `*.JPG`, and maps each file to the same relative path under the output directory.
