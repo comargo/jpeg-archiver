@@ -27,7 +27,7 @@ cmake --preset conan-debug && cmake --build --preset conan-debug
 ctest --preset conan-debug --output-on-failure
 ```
 
-- `conan` may not be on `PATH`: check `conan --version`; if it is missing, ask before installing it (a virtualenv in the scratchpad, with `CONAN_HOME` there too).
+- `conan` may not be on `PATH`: check `conan --version`; if it is missing, ask before installing it (a virtualenv in the scratchpad, with `CONAN_HOME` there too; a new `CONAN_HOME` has no default profile, so run `conan profile detect` before `conan install`).
 - Check a change with `scripts/check.sh` (formatting, a build with sanitizers, tests, clang-tidy, clazy, a build without the GUI). It currently reports 2 compiler warnings, both in `third_party/iqa/`; a change must not add new ones.
 - Every fixed bug gets a test. The quality reference values in the tests depend on the libjpeg encoder: when one moves, find out why instead of updating it.
 

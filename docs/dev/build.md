@@ -10,7 +10,7 @@ ctest --preset conan-debug --output-on-failure
 # binaries: build/Debug/gui/jpeg-archiver, build/Debug/cli/jpeg-archiver-cli
 ```
 
-`cmake_layout` puts each build type in `build/<BuildType>/`, with the toolchain in `build/<BuildType>/generators/conan_toolchain.cmake`. `conan` may not be on `PATH`: check `conan --version` first, and if it is missing ask before installing it (a virtualenv in the scratchpad works; set `CONAN_HOME` there too to keep the user's `~/.conan2` untouched).
+`cmake_layout` puts each build type in `build/<BuildType>/`, with the toolchain in `build/<BuildType>/generators/conan_toolchain.cmake`. `conan` may not be on `PATH`: check `conan --version` first, and if it is missing ask before installing it (a virtualenv in the scratchpad works; set `CONAN_HOME` there too to keep the user's `~/.conan2` untouched, and run `conan profile detect` before `conan install`, since a new `CONAN_HOME` has no default profile).
 
 Options (CMake option / Conan option, both `ON` / `True` by default):
 
