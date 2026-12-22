@@ -919,10 +919,13 @@ TEST_F(GuiTest, StopDuringProcessingKeepsTheDialogOpen)
     start(d);
     EXPECT_FALSE(okButton(d)->isVisible());
     EXPECT_TRUE(stopButton(d)->isVisible());
-    // Let one file through and Stop once it has its row: the others are held.
+    // Let one file through and Stop once it is being written: it is past the
+    // stop check, the others are held. Not once it has its row: how soon a
+    // result reaches the dialog depends on the Qt version (with Qt 6.4 the
+    // row did not come while the other files were held).
     ASSERT_TRUE(waitUntil([&] { return d.jobGate->arrived.load() > 0; }));
     d.jobGate->allow(1);
-    ASSERT_TRUE(waitUntil([&] { return model(d)->rowCount() > 0; }));
+    ASSERT_TRUE(waitUntil([&] { return filesIn(root / "out") > 0; }));
     ASSERT_TRUE(d.isRunning());
     stop(d);
     EXPECT_EQ(d.confirmCalls, 1);
