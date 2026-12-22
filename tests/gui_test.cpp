@@ -1029,6 +1029,33 @@ TEST_F(GuiTest, StopDuringScanKeepsTheDialogOpen)
     EXPECT_EQ(filesIn(root / "out"), 3U);
 }
 
+// Stop accepted when every file has already been processed (the last row is
+// in, the run's `finished` not yet handled): nothing is skipped, so the run
+// ends as a plain finished one, not stuck at "Finishing...".
+TEST_F(GuiTest, StopTooLateToSkipEndsAsFinished)
+{
+    const int count = 3;
+    makeJpegs(root / "in", count, 64);
+    TestDialog d;
+    fill(d, root / "in", root / "out");
+    d.show();
+    bool stopped = false;
+    QObject::connect(model(d), &QAbstractItemModel::rowsInserted, &d, [&] {
+        if (model(d)->rowCount() == count && !stopped) {
+            stopped = true;
+            stop(d);
+            EXPECT_EQ(progressFormat(d), "Finishing...");
+        }
+    });
+    run(d);
+    ASSERT_TRUE(stopped);
+    EXPECT_EQ(d.confirmCalls, 1);
+    EXPECT_EQ(model(d)->rowCount(), count);
+    EXPECT_EQ(progressFormat(d), "%v/%m");
+    EXPECT_EQ(child<QProgressBar>(d, "progressBar")->value(), count);
+    expectIdleControls(d);
+}
+
 TEST_F(GuiTest, DeclinedStopKeepsRunning)
 {
     makeJpegs(root / "in", 10, 128);

@@ -508,11 +508,15 @@ void MainDialog::onResultReady(int index)
 void MainDialog::onProcessFinished()
 {
     // Stopped with jobs skipped: the progress counts them too, so show the
-    // files done. Stopped too late to skip any: a plain finished run.
+    // files done. Otherwise every file was processed, also when Stop or
+    // closing came too late to skip any: a plain finished run, which must not
+    // keep "Finishing...".
     if (m_stopping && m_reported < ui->progressBar->maximum()) {
         ui->progressBar->setValue(m_reported);
         ui->progressBar->setFormat(
             tr("Cancelled: %1/%2").arg(m_reported).arg(ui->progressBar->maximum()));
+    } else {
+        ui->progressBar->setFormat(QStringLiteral("%v/%m"));
     }
     m_stopping = false;
     leaveRun();
