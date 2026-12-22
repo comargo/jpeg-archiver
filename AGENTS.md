@@ -17,6 +17,20 @@ CMake targets, configured from the top-level `CMakeLists.txt`:
 
 Dependencies: `cli/` (`jpeg-archiver-cli`) → `batch` → `core` → `iqa`, libjpeg. `gui/` (`jpeg-archiver-gui-lib`, `jpeg-archiver`) → `batch` → `core`, plus Qt 6.
 
+## Essentials
+
+Build and test from the top-level directory (details, packages and CI: `docs/dev/build.md`; read it before changing the build, the packaging or CI):
+
+```sh
+conan install . --build=missing -s build_type=Debug
+cmake --preset conan-debug && cmake --build --preset conan-debug
+ctest --preset conan-debug --output-on-failure
+```
+
+- `conan` may not be on `PATH`: check `conan --version`; if it is missing, ask before installing it (a virtualenv in the scratchpad, with `CONAN_HOME` there too).
+- Check a change with `scripts/check.sh` (formatting, a build with sanitizers, tests, clang-tidy, clazy, a build without the GUI). It currently reports 2 compiler warnings, both in `third_party/iqa/`; a change must not add new ones.
+- Every fixed bug gets a test. The quality reference values in the tests depend on the libjpeg encoder: when one moves, find out why instead of updating it.
+
 ## Where the instructions live
 
 - `docs/dev/build.md`: building, dependencies and checking a change. Read it before building or checking a change.
