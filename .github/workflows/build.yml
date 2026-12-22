@@ -19,7 +19,7 @@ jobs:
     name: Linux
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install dependencies
         run: |
@@ -34,23 +34,27 @@ jobs:
         run: cmake --build build
 
       - name: Smoke test CLI
+        # An explicit bash shell runs with -eo pipefail, so a failing CLI fails the step despite `| tee`.
+        shell: bash
         run: |
           cli=build/jpeg-archiver-cli/jpeg-archiver-cli
           convert -size 640x480 plasma:fractal -quality 95 in.jpg
           "$cli" in.jpg out.jpg 2>&1 | tee first.log
           grep -q '^DONE ' first.log
+          identify -regard-warnings out.jpg
           # A second pass must recognise the "processed" marker and not recompress.
           "$cli" out.jpg out2.jpg 2>&1 | tee second.log
           grep -q '^COPY ' second.log
+          cmp out.jpg out2.jpg
 
   windows:
     name: Windows
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           version: '6.8.*'
           cache: true
