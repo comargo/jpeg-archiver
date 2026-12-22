@@ -27,3 +27,12 @@ gtest_discover_tests(core_tests DISCOVERY_MODE PRE_TEST)
 add_executable(batch_tests batch_test.cpp)
 target_link_libraries(batch_tests PRIVATE GTest::gtest_main test_utils jpeg-archiver-batch)
 gtest_discover_tests(batch_tests DISCOVERY_MODE PRE_TEST)
+
+# Tests of the GUI: the dialog driven through its widgets and the log model,
+# on Qt's offscreen platform.
+if(BUILD_GUI)
+    add_executable(gui_tests gui_test.cpp)
+    target_link_libraries(gui_tests PRIVATE GTest::gtest test_utils jpeg-archiver-gui-lib)
+    gtest_discover_tests(gui_tests DISCOVERY_MODE PRE_TEST
+        PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

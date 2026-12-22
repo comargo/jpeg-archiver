@@ -11,11 +11,11 @@ CMake targets, configured from the top-level `CMakeLists.txt`:
 - `core/`: the recompression library `jpeg-archiver-core` (C++23, no Qt, no file access). Public API: `recompress()` in `recompressor.h`.
 - `batch/`: the file layer `jpeg-archiver-batch` (C++23, `std::filesystem`, no Qt): `scan()` builds input → output jobs from a file or a directory tree, `processFile()` reads, recompresses and writes one file.
 - `jpeg-archiver-cli/`: a one-file C++23 driver on top of `batch/`.
-- `jpeg-archiver-gui/`: a Qt 6 / C++23 dialog. The executable target is `jpeg-archiver`.
+- `jpeg-archiver-gui/`: a Qt 6 / C++23 dialog on top of `batch/`, as the static library `jpeg-archiver-gui-lib` plus the executable `jpeg-archiver`.
 - `third_party/iqa/`: the vendored image-quality library (C), used by `core/` for SSIM and MS-SSIM. Do not change its code.
-- `tests/`: GoogleTest suites `core_tests` (the core API), `batch_tests` (the batch layer) and `cli_tests` (the CLI as a black box).
+- `tests/`: GoogleTest suites `core_tests` (the core API), `batch_tests` (the batch layer), `cli_tests` (the CLI as a black box) and `gui_tests` (the GUI, with `BUILD_GUI`).
 
-Dependencies: `jpeg-archiver-cli` → `batch` → `core` → `iqa`, libjpeg. `jpeg-archiver-gui` still calls `core` directly until it moves to `batch`.
+Dependencies: `jpeg-archiver-cli` → `batch` → `core` → `iqa`, libjpeg. `jpeg-archiver-gui` → `batch` → `core`, plus Qt 6.
 
 ## Where the instructions live
 
