@@ -36,4 +36,4 @@ Carry out a multi-step plan one step per session, following `docs/dev/plan-step.
 
 - Do only the current step in this session; do not start the next one.
 - Follow the stages in order, and stop where they say to wait for the user.
-- When the step is done and all its checks have passed (stage 10), suggest the next one as a new session. Do not continue in the current session, even if the user agrees to the next step.
+- When the step is done and all its checks have passed (stage 9), suggest the next one as a new session. Do not continue in the current session, even if the user agrees to the next step.

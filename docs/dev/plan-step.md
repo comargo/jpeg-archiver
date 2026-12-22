@@ -63,10 +63,14 @@ In the plan file, mark the step as done with the commit hashes and note anything
 ## 8. Report
 Report briefly: what was done, the commits, the number of loop rounds, the verification results (with failures and skipped checks), the review findings, which bugs were fixed and anything left open.
 
-## 9. Issue
-**STOP:** show what you would mark in the tracking issue (the step and the fixed bugs). Only with the user's consent, read the issue body again with `gh issue view <issue> --json body` right before editing, change only those lines in that fresh copy, and write it with `gh issue edit <issue> --body-file …`.
+## 9. Checks
+The step is done only when every check of it has passed: the verification of stages 2–4 and, if the branch was pushed, every check on its pull request (CI and automated review). Wait for checks that are still running. If the branch was not pushed, this stage only confirms the result of stages 2–4.
 
-## 10. Next session
-Do not suggest the next session until every check of this step has passed: the verification of stages 2–4 and, if the branch was pushed, every check on its pull request (CI and automated review). Wait for checks that are still running. A failure there goes back to the implementer as a verification failure, and a new review finding as a review finding; these rounds count towards the limit of 3.
+A failure there goes back to the implementer as a verification failure, and a new review finding as a review finding; these rounds count towards the limit of 3. The fixes are committed through stage 6, with its STOP. Then update the step's mark in the plan (stage 7) with the new commit hashes, and report the extra rounds.
+
+## 10. Issue
+Only after stage 9 has passed. **STOP:** show what you would mark in the tracking issue (the step and the fixed bugs). Only with the user's consent, read the issue body again with `gh issue view <issue> --json body` right before editing, change only those lines in that fresh copy, and write it with `gh issue edit <issue> --body-file …`.
+
+## 11. Next session
 
 If this was the plan's last step, report that the plan is complete and suggest no next session. Otherwise suggest the next step as a new session (suggest-session tool; otherwise a ready-to-paste prompt). Do not start it here, even if the user agrees. The prompt must stand on its own and begin with `/plan-step <plan-file> <next step>` (in Claude Code; for another tool, a request to follow `docs/dev/plan-step.md` for that step). It must name the repository and branch, the step to do and the next one not to start, what must not change, the done criteria, and what to propose at the end.
