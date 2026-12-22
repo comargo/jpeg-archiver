@@ -60,19 +60,36 @@ std::string toUtf8(std::wstring_view wide)
 }
 #endif
 
-// Writes one line, UTF-8 on every platform. On Windows a console gets it as
-// UTF-16 (WriteConsoleW), so any name shows whatever the console's code page
-// is; a redirected stderr gets the UTF-8 bytes.
+// Writes one line. On Windows a console gets it as UTF-16 (WriteConsoleW), so
+// any name is shown as far as the console's font can draw it, whatever the
+// console's code page; a redirected stderr gets the bytes as they are.
 void report(const std::string &line)
 {
 #ifdef _WIN32
     HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
     DWORD mode = 0;
     if (h != nullptr && h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
-        const std::wstring wide = toWide(line, CP_UTF8);
-        DWORD written = 0;
-        if (!wide.empty()
-            && WriteConsoleW(h, wide.data(), static_cast<DWORD>(wide.size()), &written, nullptr))
+        // CRLF as the CRT's text mode writes it, in case the console does
+        // not return the cursor on LF (DISABLE_NEWLINE_AUTO_RETURN).
+        std::string crlf;
+        for (const char c : line) {
+            if (c == '\n')
+                crlf.push_back('\r');
+            crlf.push_back(c);
+        }
+        const std::wstring wide = toWide(crlf, CP_UTF8);
+        const wchar_t *data = wide.data();
+        size_t left = wide.size();
+        while (left > 0) {
+            DWORD written = 0;
+            if (!WriteConsoleW(h, data, static_cast<DWORD>(left), &written, nullptr) || written == 0)
+                break;
+            data += written;
+            left -= written;
+        }
+        // Fall back to the bytes only if nothing reached the console, so that
+        // no part of the line is printed twice.
+        if (left < wide.size() || wide.empty())
             return;
     }
 #endif
@@ -81,7 +98,7 @@ void report(const std::string &line)
 
 // A path for the status line: UTF-8 on Windows (path::string() would be the
 // ANSI code page, which loses or throws on other names), the native bytes
-// elsewhere.
+// elsewhere, as before (UTF-8 for UTF-8 names).
 std::string displayPath(const fs::path &path)
 {
 #ifdef _WIN32
@@ -190,7 +207,8 @@ int cliMain(int argc, Char *argv[])
         return run(fs::path(argv[1]), fs::path(argv[2]), attempts);
     } catch (const std::exception &e) { // std::bad_alloc while formatting
         try {
-            report(std::format("ERR  {} {}\n", displayPath(fs::path(argv[1])), e.what()));
+            report(
+                std::format("ERR  {} {}\n", displayPath(fs::path(argv[1])), displayMessage(e.what())));
         } catch (const std::exception &) {
             std::fprintf(stderr, "ERR  %s\n", e.what());
         }
