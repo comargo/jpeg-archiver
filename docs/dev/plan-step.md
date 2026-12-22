@@ -34,6 +34,7 @@ When the implementer returns a question, answer it from the plan, the approved s
 
 ## 1. Read and scope
 - Read every `AGENTS.md` file, every file in `docs/dev/` and the whole plan, including "do not change", decisions and verification.
+- Name the session `Шаг <N>: <short step title> (#<issue>)`, for example `Шаг 4: batch-слой (#2)`, if the tool can rename its session (in Claude Code for VS Code: `renameSession`); otherwise skip this.
 - Check the branch and `git status`. Work on the branch the plan names, and do not touch changes that are not yours.
 - To find contradictions between the plan and the code, search the code (`grep`, a few lines around a match) instead of reading whole files; for a wide question, send an exploring subagent and keep only its conclusion.
 - **STOP:** state the step's scope in a few lines: what will change, which plan items you leave out, the implementer's model, and any open decisions or contradictions between the plan and the code. Wait for the user's go-ahead.
@@ -72,4 +73,4 @@ A failure there goes back to the implementer as a verification failure, and a ne
 Only after stage 9 has passed. **STOP:** show what you would mark in the tracking issue (the step and the fixed bugs). Only with the user's consent, read the issue body again with `gh issue view <issue> --json body` right before editing, change only those lines in that fresh copy, and write it with `gh issue edit <issue> --body-file …`.
 
 ## 11. Next session
-Only after stage 9 has passed. If this was the plan's last step, report that the plan is complete and suggest no next session. Otherwise suggest the next step as a new session (suggest-session tool; otherwise a ready-to-paste prompt). Do not start it here, even if the user agrees. The prompt must stand on its own and begin with `/plan-step <plan-file> <next step>` (in Claude Code; for another tool, a request to follow `docs/dev/plan-step.md` for that step). It must name the repository and branch, the step to do and the next one not to start, what must not change, the done criteria, and what to propose at the end.
+Only after stage 9 has passed. If this was the plan's last step, report that the plan is complete and suggest no next session. Otherwise suggest the next step as a new session (suggest-session tool, with the title in the stage 1 format for the next step; otherwise a ready-to-paste prompt). Do not start it here, even if the user agrees. The prompt must stand on its own and begin with `/plan-step <plan-file> <next step>` (in Claude Code; for another tool, a request to follow `docs/dev/plan-step.md` for that step). It must name the repository and branch, the step to do and the next one not to start, what must not change, the done criteria, and what to propose at the end.
