@@ -9,3 +9,7 @@ compile_commands.json
 CTestTestfile.cmake
 *.user
 *build*/
+
+# Claude Code: personal settings and worktrees
+.claude/settings.local.json
+.claude/worktrees/
