@@ -17,9 +17,9 @@
 inline std::filesystem::path toPath(const QString &text)
 {
 #ifdef _WIN32
-    return std::filesystem::path(text.toStdU16String());
+    return {text.toStdU16String()};
 #else
-    return std::filesystem::path(QFile::encodeName(text).toStdString());
+    return {QFile::encodeName(text).toStdString()};
 #endif
 }
 

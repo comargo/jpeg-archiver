@@ -8,7 +8,9 @@
       "Bash(git diff:*)",
       "Bash(git log:*)",
       "Bash(scripts/check.sh:*)",
-      "Bash(./scripts/check.sh:*)"
+      "Bash(./scripts/check.sh:*)",
+      "Bash(scripts/lint.sh:*)",
+      "Bash(./scripts/lint.sh:*)"
     ]
   }
 }

@@ -23,13 +23,14 @@ using namespace testutil;
 
 namespace {
 
-class BatchTest : public ::testing::Test {
+class BatchTest : public ::testing::Test
+{
 protected:
     void SetUp() override
     {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
+        const auto *info = ::testing::UnitTest::GetInstance()->current_test_info();
         std::string name = std::string(info->test_suite_name()) + "_" + info->name();
-        std::replace(name.begin(), name.end(), '/', '_');
+        std::ranges::replace(name, '/', '_');
         dir_ = fs::temp_directory_path() / "jpeg-archiver-tests" / name;
         resetPermissions();
         fs::remove_all(dir_);
@@ -39,7 +40,7 @@ protected:
     void TearDown() override
     {
         resetPermissions();
-        if(!HasFailure())
+        if (!HasFailure())
             fs::remove_all(dir_);
     }
 
@@ -47,57 +48,62 @@ protected:
     void resetPermissions()
     {
         std::error_code ec;
-        if(!fs::exists(dir_, ec))
+        if (!fs::exists(dir_, ec))
             return;
         fs::permissions(dir_, fs::perms::owner_all, fs::perm_options::add, ec);
-        for(auto it = fs::recursive_directory_iterator(dir_, ec); !ec && it != fs::recursive_directory_iterator();
-            it.increment(ec)) {
-            if(it->is_directory(ec))
+        for (auto it = fs::recursive_directory_iterator(dir_, ec);
+             !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            if (it->is_directory(ec))
                 fs::permissions(it->path(), fs::perms::owner_all, fs::perm_options::add, ec);
         }
     }
 
     // Takes write permission away from `dir`; false if that does not stop
     // creating files there (root, or a file system without permissions).
-    static bool makeReadOnly(const fs::path& dir)
+    static bool makeReadOnly(const fs::path &dir)
     {
-        fs::permissions(dir, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write,
-                        fs::perm_options::remove);
+        fs::permissions(
+            dir, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write,
+            fs::perm_options::remove);
         const fs::path probe = dir / "probe";
-        if(std::ofstream(probe).is_open()) {
+        if (std::ofstream(probe).is_open()) {
             fs::remove(probe);
             return false;
         }
         return true;
     }
 
-    static Bytes jpeg(int seed = 1) { return encodeJpeg(makeImage(Pattern::Shapes, 320, 240, seed), 98); }
+    static Bytes jpeg(int seed = 1)
+    {
+        return encodeJpeg(makeImage(Pattern::Shapes, 320, 240, seed), 98);
+    }
 
-    static std::vector<std::string> fileNames(const fs::path& dir)
+    static std::vector<std::string> fileNames(const fs::path &dir)
     {
         std::vector<std::string> names;
-        for(const auto& e : fs::directory_iterator(dir))
+        for (const auto &e : fs::directory_iterator(dir))
             names.push_back(e.path().filename().string());
-        std::sort(names.begin(), names.end());
+        std::ranges::sort(names);
         return names;
     }
 
     fs::path dir_;
 };
 
-std::vector<std::string> relativeInputs(const batch::ScanResult& r, const fs::path& root)
+std::vector<std::string> relativeInputs(const batch::ScanResult &r, const fs::path &root)
 {
     std::vector<std::string> out;
-    for(const batch::Job& j : r.jobs)
+    out.reserve(r.jobs.size());
+    for (const batch::Job &j : r.jobs)
         out.push_back(j.input.lexically_relative(root).generic_string());
     return out;
 }
 
 TEST(HasJpegExtension, IgnoresCase)
 {
-    for(const char* name : {"a.jpg", "a.JPG", "a.Jpg", "a.jpeg", "a.JPEG", "a.b.JpEg"})
+    for (const char *name : {"a.jpg", "a.JPG", "a.Jpg", "a.jpeg", "a.JPEG", "a.b.JpEg"})
         EXPECT_TRUE(batch::hasJpegExtension(name)) << name;
-    for(const char* name : {"a.png", "a.jpgx", "jpg", "a.", "a", ".jpg.tmp", "a.jpe"})
+    for (const char *name : {"a.png", "a.jpgx", "jpg", "a.", "a", ".jpg.tmp", "a.jpe"})
         EXPECT_FALSE(batch::hasJpegExtension(name)) << name;
 }
 
@@ -108,14 +114,16 @@ TEST_F(BatchTest, ScanFindsJpegsInAnyCaseAndMapsRelativePaths)
     const fs::path in = dir_ / "in";
     const fs::path out = dir_ / "out";
     fs::create_directories(in / "sub" / "deeper");
-    for(const char* name : {"a.jpg", "B.JPG", "c.Jpeg", "notes.txt", "img.png", "sub/d.JPEG", "sub/deeper/e.jpg"})
+    for (const char *name :
+         {"a.jpg", "B.JPG", "c.Jpeg", "notes.txt", "img.png", "sub/d.JPEG", "sub/deeper/e.jpg"})
         writeFile(in / name, Bytes{1});
 
     const batch::ScanResult r = batch::scan(in, out);
     EXPECT_TRUE(r.errors.empty());
-    const std::vector<std::string> expected = {"B.JPG", "a.jpg", "c.Jpeg", "sub/d.JPEG", "sub/deeper/e.jpg"};
+    const std::vector<std::string> expected
+        = {"B.JPG", "a.jpg", "c.Jpeg", "sub/d.JPEG", "sub/deeper/e.jpg"};
     EXPECT_EQ(relativeInputs(r, in), expected);
-    for(const batch::Job& j : r.jobs)
+    for (const batch::Job &j : r.jobs)
         EXPECT_EQ(j.output, out / j.input.lexically_relative(in)) << j.input;
 }
 
@@ -127,7 +135,7 @@ TEST_F(BatchTest, ScanSurvivesSymlinkLoops)
     writeFile(in / "sub" / "b.jpg", Bytes{1});
     std::error_code ec;
     fs::create_directory_symlink(in, in / "sub" / "loop", ec);
-    if(ec)
+    if (ec)
         GTEST_SKIP() << "cannot create a directory symlink: " << ec.message();
 
     const batch::ScanResult r = batch::scan(in, dir_ / "out");
@@ -145,7 +153,7 @@ TEST_F(BatchTest, ScanFollowsSymlinkToOutsideDirectory)
     writeFile(other / "x.jpg", Bytes{1});
     std::error_code ec;
     fs::create_directory_symlink(other, in / "link", ec);
-    if(ec)
+    if (ec)
         GTEST_SKIP() << "cannot create a directory symlink: " << ec.message();
 
     const batch::ScanResult r = batch::scan(in, dir_ / "out");
@@ -164,9 +172,9 @@ TEST_F(BatchTest, ScanPrefersRealNameOverSymlinkAlias)
     std::error_code ec;
     // Both names sort before "real": "alias" in the root, "a/link" deeper.
     fs::create_directory_symlink(in / "real", in / "alias", ec);
-    if(!ec)
+    if (!ec)
         fs::create_directory_symlink(in / "real", in / "a" / "link", ec);
-    if(ec)
+    if (ec)
         GTEST_SKIP() << "cannot create a directory symlink: " << ec.message();
 
     const batch::ScanResult r = batch::scan(in, dir_ / "out");
@@ -204,7 +212,7 @@ TEST_F(BatchTest, ScanInPlaceKeepsEveryFile)
 
     const batch::ScanResult r = batch::scan(in, in);
     ASSERT_EQ(r.jobs.size(), 2u);
-    for(const batch::Job& j : r.jobs)
+    for (const batch::Job &j : r.jobs)
         EXPECT_EQ(j.input, j.output);
 }
 
@@ -254,7 +262,7 @@ TEST_F(BatchTest, ScanReportsUnreadableDirectoryAndGoesOn)
     writeFile(in / "locked" / "b.jpg", Bytes{1});
     fs::permissions(in / "locked", fs::perms::none);
     std::error_code ec;
-    if(fs::directory_iterator(in / "locked", ec); !ec)
+    if (fs::directory_iterator(in / "locked", ec); !ec)
         GTEST_SKIP() << "permissions do not stop reading (root?)";
 
     const batch::ScanResult r = batch::scan(in, dir_ / "out");
@@ -273,15 +281,15 @@ TEST_F(BatchTest, ScanReportsBrokenJpegLink)
     writeFile(in / "a.jpg", Bytes{1});
     std::error_code ec;
     fs::create_symlink(in / "missing.jpg", in / "broken.jpg", ec);
-    if(!ec)
+    if (!ec)
         fs::create_symlink(in / "missing.txt", in / "broken.txt", ec);
-    if(ec)
+    if (ec)
         GTEST_SKIP() << "cannot create a symlink: " << ec.message();
 
     const batch::ScanResult r = batch::scan(in, dir_ / "out");
     const std::vector<std::string> expected = {"a.jpg"};
     EXPECT_EQ(relativeInputs(r, in), expected);
-    ASSERT_EQ(r.errors.size(), 1u);  // broken.txt does not count
+    ASSERT_EQ(r.errors.size(), 1u); // broken.txt does not count
     EXPECT_EQ(r.errors[0].path, in / "broken.jpg");
 }
 
@@ -326,14 +334,16 @@ TEST_F(BatchTest, ProcessRecompressesAndCreatesDirectories)
     EXPECT_EQ(r.outSize, output.size());
     EXPECT_LT(output.size(), input.size());
     EXPECT_NO_THROW(inspectJpeg(output));
-    EXPECT_EQ(fileNames(out.parent_path()), std::vector<std::string>{"out.jpg"});  // no temporary left
+    EXPECT_EQ(fileNames(out.parent_path()), std::vector<std::string>{"out.jpg"}); // no temporary left
 }
 
 TEST_F(BatchTest, ProcessCopiesWhatIsNotRecompressed)
 {
     const Bytes input = jpeg();
     writeFile(dir_ / "in.jpg", input);
-    ASSERT_EQ(batch::processFile({dir_ / "in.jpg", dir_ / "once.jpg"}, {}).status, batch::Status::Recompressed);
+    ASSERT_EQ(
+        batch::processFile({dir_ / "in.jpg", dir_ / "once.jpg"}, {}).status,
+        batch::Status::Recompressed);
 
     const batch::FileReport r = batch::processFile({dir_ / "once.jpg", dir_ / "twice.jpg"}, {});
     EXPECT_EQ(r.status, batch::Status::Copied);
@@ -437,7 +447,8 @@ TEST_F(BatchTest, FailedRenameRemovesTemporary)
     batch::BatchOptions overwrite;
     overwrite.overwrite = true;
 
-    const batch::FileReport r = batch::processFile({dir_ / "in.jpg", dir_ / "out" / "a.jpg"}, overwrite);
+    const batch::FileReport r
+        = batch::processFile({dir_ / "in.jpg", dir_ / "out" / "a.jpg"}, overwrite);
     EXPECT_EQ(r.status, batch::Status::Failed);
     EXPECT_FALSE(r.message.empty());
     EXPECT_EQ(fileNames(dir_ / "out"), std::vector<std::string>{"a.jpg"});
@@ -482,12 +493,13 @@ TEST_F(BatchTest, WriteFailureKeepsExistingOutput)
     fs::create_directories(dir_ / "out");
     const Bytes existing{'o', 'l', 'd'};
     writeFile(dir_ / "out" / "a.jpg", existing);
-    if(!makeReadOnly(dir_ / "out"))
+    if (!makeReadOnly(dir_ / "out"))
         GTEST_SKIP() << "a read-only directory is still writable (root?)";
 
     batch::BatchOptions overwrite;
     overwrite.overwrite = true;
-    const batch::FileReport r = batch::processFile({dir_ / "in.jpg", dir_ / "out" / "a.jpg"}, overwrite);
+    const batch::FileReport r
+        = batch::processFile({dir_ / "in.jpg", dir_ / "out" / "a.jpg"}, overwrite);
     EXPECT_EQ(r.status, batch::Status::Failed);
     EXPECT_FALSE(r.message.empty());
     EXPECT_TRUE(readFile(dir_ / "out" / "a.jpg") == existing);
@@ -503,4 +515,4 @@ TEST_F(BatchTest, OutputParentIsAFileFails)
     EXPECT_FALSE(r.message.empty());
 }
 
-}  // namespace
+} // namespace

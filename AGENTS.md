@@ -27,10 +27,17 @@ Dependencies: `cli/` (`jpeg-archiver-cli`) → `batch` → `core` → `iqa`, lib
 - `docs/dev/plan-step.md`: the fixed stages for one step of a multi-step plan, and its roles: the main session orchestrates, an implementer, a verifier and a reviewer do the work.
 - `docs/dev/review-jpeg-recompress.md`: the review checklist for `core/`, `batch/` and the front ends (the file keeps its old name).
 - `scripts/check.sh`: runs the checks of "Checking a change" in `docs/dev/build.md` with short output.
+- `scripts/lint.sh`: formatting (`.clang-format`), clang-tidy (`.clang-tidy`) and clazy; see "Formatting and static analysis" in `docs/dev/build.md`.
 
 Put a new module-specific instruction in that module's `AGENTS.md`, not here. A module that gets its first `AGENTS.md` also needs a `CLAUDE.md` next to it containing only `@AGENTS.md`; without it Claude Code does not read the module's instructions.
 
 Claude Code reads these files through `CLAUDE.md` wrappers that import them. `.claude/skills/plan-step/` wraps `docs/dev/plan-step.md`; the subagents in `.claude/agents/` are its roles and set each role's model: `implementer` (sonnet), `verifier` (haiku) and `jpeg-recompress-reviewer` (opus, wraps the review checklist). `.claude/settings.json` holds shared permissions; personal overrides go in `.claude/settings.local.json`, which git ignores.
+
+## Code style
+
+- Format C++ with clang-format 23 (`scripts/lint.sh format-fix`); do not reformat code by hand against it.
+- New code passes clang-tidy and clazy without findings. Fix a finding rather than suppressing it; suppress only where the code is right as it is, with `// NOLINT(<check>): <reason>` or `// clazy:exclude=<check>`.
+- A commit that only reformats code goes into `.git-blame-ignore-revs`.
 
 ## Working through a plan
 

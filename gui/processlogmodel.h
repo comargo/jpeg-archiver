@@ -28,7 +28,8 @@ public:
     explicit ProcessLogModel(QObject *parent = nullptr);
 
     // Header:
-    QVariant headerData(int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
+    QVariant headerData(
+        int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
 
     // Basic functionality:
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
@@ -53,7 +54,7 @@ public:
 
 private:
     QList<jpeg_archiver::batch::FileReport> m_reports;
-    QList<int> m_keys;  // parallel to m_reports, ascending
+    QList<int> m_keys; // parallel to m_reports, ascending
 };
 
 #endif // PROCESSLOGMODEL_H

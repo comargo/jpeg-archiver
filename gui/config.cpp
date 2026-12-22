@@ -2,7 +2,8 @@
 
 Config::Config()
 {
-    m_options.recompress.target = jpeg_archiver::core::defaultTarget(m_quality, m_options.recompress.method);
+    m_options.recompress.target
+        = jpeg_archiver::core::defaultTarget(m_quality, m_options.recompress.method);
 }
 
 const jpeg_archiver::batch::BatchOptions &Config::options() const
@@ -18,7 +19,8 @@ Config::Quality Config::quality() const
 void Config::setQuality(Quality quality)
 {
     m_quality = quality;
-    m_options.recompress.target = jpeg_archiver::core::defaultTarget(m_quality, m_options.recompress.method);
+    m_options.recompress.target
+        = jpeg_archiver::core::defaultTarget(m_quality, m_options.recompress.method);
 }
 
 Config::Method Config::method() const
@@ -29,7 +31,8 @@ Config::Method Config::method() const
 void Config::setMethod(Method method)
 {
     m_options.recompress.method = method;
-    m_options.recompress.target = jpeg_archiver::core::defaultTarget(m_quality, m_options.recompress.method);
+    m_options.recompress.target
+        = jpeg_archiver::core::defaultTarget(m_quality, m_options.recompress.method);
 }
 
 bool Config::strip() const

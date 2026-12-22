@@ -4,19 +4,19 @@
 #include <QIcon>
 
 #include <algorithm>
+#include <utility>
 
 namespace batch = jpeg_archiver::batch;
 
 ProcessLogModel::ProcessLogModel(QObject *parent)
     : QAbstractTableModel(parent)
-{
-}
+{}
 
 QVariant ProcessLogModel::headerData(int section, Qt::Orientation orientation, int role) const
 {
-    if(role != Qt::DisplayRole)
+    if (role != Qt::DisplayRole)
         return QVariant{};
-    if(Qt::Orientation::Horizontal != orientation)
+    if (Qt::Orientation::Horizontal != orientation)
         return section;
     switch (section) {
     case File:
@@ -55,29 +55,29 @@ int ProcessLogModel::columnCount(const QModelIndex &parent) const
 QVariant ProcessLogModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid() || index.row() >= m_reports.size())
-        return QVariant();
+        return {};
 
     const batch::FileReport &r = m_reports.at(index.row());
-    if(Qt::DisplayRole == role) {
+    if (Qt::DisplayRole == role) {
         switch (index.column()) {
         case File:
             return toQString(r.input);
         case Status:
             return statusText(r.status);
         case Quality:
-            if(r.status == batch::Status::Recompressed)
+            if (r.status == batch::Status::Recompressed)
                 return QString::number(r.quality);
             return QVariant{};
         case InSize:
-            if(r.inSize != 0)
+            if (r.inSize != 0)
                 return sizeToString(r.inSize);
             return QVariant{};
         case OutSize:
-            if(r.status != batch::Status::Failed)
+            if (r.status != batch::Status::Failed)
                 return sizeToString(r.outSize);
             return QVariant{};
         case Ratio:
-            if(r.status != batch::Status::Failed && r.inSize != 0 && r.outSize != 0)
+            if (r.status != batch::Status::Failed && r.inSize != 0 && r.outSize != 0)
                 return QString::number(100 * r.outSize / r.inSize) + "%";
             return QVariant{};
         case Message:
@@ -87,8 +87,8 @@ QVariant ProcessLogModel::data(const QModelIndex &index, int role) const
         }
     }
 
-    if(index.column() == File) {
-        if(Qt::DecorationRole == role) {
+    if (index.column() == File) {
+        if (Qt::DecorationRole == role) {
             switch (r.status) {
             case batch::Status::Recompressed:
                 return QIcon(":/icons/tick-circle.png");
@@ -98,10 +98,10 @@ QVariant ProcessLogModel::data(const QModelIndex &index, int role) const
                 return QIcon(":/icons/cross-circle.png");
             }
         }
-        if(Qt::ToolTipRole == role && !r.message.empty())
+        if (Qt::ToolTipRole == role && !r.message.empty())
             return messageToQString(r.message);
     }
-    return QVariant();
+    return {};
 }
 
 void ProcessLogModel::append(const batch::FileReport &report)
@@ -111,7 +111,8 @@ void ProcessLogModel::append(const batch::FileReport &report)
 
 void ProcessLogModel::insertOrdered(int key, const batch::FileReport &report)
 {
-    const auto row = static_cast<int>(std::upper_bound(m_keys.cbegin(), m_keys.cend(), key) - m_keys.cbegin());
+    const auto row = static_cast<int>(
+        std::ranges::upper_bound(std::as_const(m_keys), key) - m_keys.cbegin());
     beginInsertRows(QModelIndex(), row, row);
     m_reports.insert(row, report);
     m_keys.insert(row, key);
@@ -150,9 +151,9 @@ QString ProcessLogModel::sizeToString(std::uintmax_t size)
     constexpr std::uintmax_t MiB = 1024 * KiB;
     // The unit is chosen after rounding: 1 MiB - 1 byte reads "1.00 MB", not "1024.00 KB".
     const double kb = static_cast<double>(size) / static_cast<double>(KiB);
-    if(size >= MiB || (size >= KiB && QString::number(kb, 'f', 2).toDouble() >= 1024.0))
+    if (size >= MiB || (size >= KiB && QString::number(kb, 'f', 2).toDouble() >= 1024.0))
         return QString("%1 MB").arg(static_cast<double>(size) / static_cast<double>(MiB), 0, 'f', 2);
-    if(size >= KiB)
+    if (size >= KiB)
         return QString("%1 KB").arg(kb, 0, 'f', 2);
     return QString("%1 bytes").arg(size);
 }

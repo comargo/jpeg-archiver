@@ -1,15 +1,16 @@
 #ifndef MAINDIALOG_H
 #define MAINDIALOG_H
 
-#include <QDialog>
 #include "config.h"
+#include <QDialog>
 
 #include <file_processor.h>
 
 class ProcessLogModel;
 
 class QLineEdit;
-template <class T> class QFutureWatcher;
+template<class T>
+class QFutureWatcher;
 namespace Ui {
 class MainDialog;
 }
