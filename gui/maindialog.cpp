@@ -11,6 +11,7 @@
 #include <QFileDialog>
 #include <QFutureWatcher>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QtConcurrent/QtConcurrentMap>
@@ -109,6 +110,13 @@ MainDialog::MainDialog(QWidget *parent)
     });
 
     connect(ui->buttonBox, &QDialogButtonBox::accepted, this, &MainDialog::processFiles);
+    // Shown in place of Ok during a run (enableControls()). ActionRole: it
+    // must neither accept nor reject the dialog.
+    m_stopButton = ui->buttonBox->addButton(tr("Stop"), QDialogButtonBox::ActionRole);
+    m_stopButton->setObjectName(QStringLiteral("stopButton"));
+    m_stopButton->setIcon(QIcon(QStringLiteral(":/icons/cross-circle.png")));
+    m_stopButton->setVisible(false);
+    connect(m_stopButton, &QPushButton::clicked, this, &MainDialog::stopRun);
 
     QSettings settings;
     auto standardPicturesLocations = QStandardPaths::standardLocations(
@@ -130,7 +138,7 @@ MainDialog::MainDialog(QWidget *parent)
     m_logModel = new ProcessLogModel(this);
     ui->logView->setModel(m_logModel);
 
-    m_futureWatcher = new QFutureWatcher<batch::FileReport>(this);
+    m_futureWatcher = new QFutureWatcher<std::optional<batch::FileReport>>(this);
     connect(m_futureWatcher, &QFutureWatcherBase::resultReadyAt, this, &MainDialog::onResultReady);
     connect(m_futureWatcher, &QFutureWatcherBase::finished, this, &MainDialog::onProcessFinished);
     connect(
@@ -196,6 +204,13 @@ void MainDialog::done(int r)
     }
     if (m_closing || m_confirming)
         return; // already waiting for the workers, or asking
+    if (m_stopping) {
+        // Already stopped with Stop: no need to ask again, close when the
+        // running files have finished.
+        m_closing = true;
+        m_closeCode = r;
+        return;
+    }
 
     m_confirming = true;
     const bool interrupt = confirmInterrupt();
@@ -215,6 +230,39 @@ void MainDialog::done(int r)
         m_closeCode = r;
         ui->progressBar->setFormat(tr("Finishing..."));
         m_futureWatcher->cancel();
+    }
+}
+
+void MainDialog::stopRun()
+{
+    if (m_state == State::Idle || m_closing || m_stopping || m_confirming)
+        return;
+    const unsigned run = m_runId;
+    m_confirming = true;
+    const bool interrupt = confirmInterrupt();
+    m_confirming = false;
+    // The box runs a nested event loop: the run may have finished meanwhile
+    // (a runFinished handler may even have started another one), the scan may
+    // have turned into processing, or the dialog may be closing.
+    if (!interrupt || run != m_runId || m_closing || m_stopping)
+        return;
+    switch (m_state) {
+    case State::Idle:
+        return;
+    case State::Scanning:
+        abandonScan();
+        ui->progressBar->setFormat(tr("Cancelled"));
+        emit runFinished();
+        return;
+    case State::Processing:
+        // The jobs not started yet are skipped; the controls come back from
+        // onProcessFinished(). Waiting here would block the main thread that
+        // delivers the results.
+        m_stopping = true;
+        m_stopButton->setEnabled(false);
+        ui->progressBar->setFormat(tr("Finishing..."));
+        m_stopFlag->store(true);
+        return;
     }
 }
 
@@ -253,10 +301,15 @@ void MainDialog::enableControls(bool enable)
 
     QWidgetList widgets{};
     widgets.append(getWidgetsFromLayoutItem(ui->formLayout));
-    widgets.append(ui->buttonBox->button(QDialogButtonBox::Ok));
+    QPushButton *ok = ui->buttonBox->button(QDialogButtonBox::Ok);
+    widgets.append(ok);
 
     for (QWidget *widget : std::as_const(widgets))
         widget->setEnabled(enable);
+    // During a run Stop takes Ok's place.
+    ok->setVisible(enable);
+    m_stopButton->setEnabled(!enable);
+    m_stopButton->setVisible(!enable);
     ui->progressBar->setDisabled(enable);
 }
 
@@ -321,7 +374,9 @@ void MainDialog::processFiles()
 
     m_inputText = inText;
     m_state = State::Scanning;
+    ++m_runId;
     m_closing = false;
+    m_stopping = false;
     enableControls(false);
     ui->progressBar->setRange(0, 0); // busy: the number of files is not known yet
     ui->progressBar->setFormat(tr("Scanning..."));
@@ -406,23 +461,41 @@ void MainDialog::startProcessing(ScanOutcome &outcome)
     m_firstJobKey = static_cast<int>(outcome.scan.errors.size());
     m_state = State::Processing;
     ui->progressBar->setFormat(QStringLiteral("%v/%m"));
+    m_reported = 0;
+    m_stopFlag = std::make_shared<std::atomic<bool>>(false);
     const batch::BatchOptions options = m_config.options();
     // processFile() runs on worker threads and must not touch the UI or the model.
     m_futureWatcher->setFuture(
-        QtConcurrent::mapped(std::move(outcome.scan.jobs), [options](const batch::Job &job) {
-            return batch::processFile(job, options);
-        }));
+        QtConcurrent::mapped(
+            std::move(outcome.scan.jobs),
+            [options, stop = m_stopFlag](const batch::Job &job) -> std::optional<batch::FileReport> {
+                if (stop->load())
+                    return std::nullopt;
+                return batch::processFile(job, options);
+            }));
     emit processingStarted();
 }
 
 void MainDialog::onResultReady(int index)
 {
+    const std::optional<batch::FileReport> report = m_futureWatcher->resultAt(index);
+    if (!report)
+        return; // skipped after Stop
+    ++m_reported;
     // Results arrive in completion order; the key puts them in scan order.
-    m_logModel->insertOrdered(m_firstJobKey + index, m_futureWatcher->resultAt(index));
+    m_logModel->insertOrdered(m_firstJobKey + index, *report);
 }
 
 void MainDialog::onProcessFinished()
 {
+    // Stopped with jobs skipped: the progress counts them too, so show the
+    // files done. Stopped too late to skip any: a plain finished run.
+    if (m_stopping && m_reported < ui->progressBar->maximum()) {
+        ui->progressBar->setValue(m_reported);
+        ui->progressBar->setFormat(
+            tr("Cancelled: %1/%2").arg(m_reported).arg(ui->progressBar->maximum()));
+    }
+    m_stopping = false;
     leaveRun();
     // Close before telling anyone: a runFinished handler may start a run,
     // which resets m_closing.
