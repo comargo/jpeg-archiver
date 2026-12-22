@@ -30,9 +30,10 @@ libjpeg is looked up once, in the top-level `CMakeLists.txt` (`find_package(JPEG
 
 ## Tests
 
-Two GoogleTest suites in `tests/`; both generate their input images with libjpeg (`jpeg_test_utils`), so no binary images are committed:
+Three GoogleTest suites in `tests/`; all generate their input images with libjpeg (`jpeg_test_utils`), so no binary images are committed:
 
-- `cli_tests` runs `jpeg-archiver-cli` as a separate process (black box): recompression of an ordinary RGB image, a byte-identical copy on the second pass (the "processed" marker), EXIF preservation, `ERR` and exit code 1 on corrupt input, `COPY` for CMYK and for a file that would not shrink, and the quality chosen for a fixed set of images.
+- `cli_tests` runs `jpeg-archiver-cli` as a separate process (black box): recompression of an ordinary RGB image, a byte-identical copy on the second pass (the "processed" marker), EXIF preservation, `ERR` and exit code 1 on corrupt input, `COPY` for CMYK and for a file that would not shrink, directories processed recursively, and the quality chosen for a fixed set of images.
+- `batch_tests` calls the batch layer: the scanner (letter case, symlink loops, output inside the input, unreadable directories) and `processFile()` (copies, corrupt input, overwrite, in place, a failed write keeps the existing output). Tests that need symlinks or read-only directories skip themselves where the platform or root does not allow them.
 - `core_tests` calls the core API: the outcomes and errors of `recompress()`, grayscale, metadata (JFIF density, Adobe, ICC, strip) and the EXIF helpers.
 
 Every fixed bug gets a test.

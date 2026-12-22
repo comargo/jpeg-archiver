@@ -1,6 +1,6 @@
 ---
 name: jpeg-recompress-reviewer
-description: Reviews changes to the core recompression library and its callers for contract, exception and libjpeg bugs. Use after editing core/ or the code that calls core::recompress().
+description: Reviews changes to the core recompression library, the batch file layer and the front ends for contract, exception, file-handling and libjpeg bugs. Use after editing core/, batch/ or the code that calls them.
 tools: Read, Grep, Glob, Bash
 ---
 

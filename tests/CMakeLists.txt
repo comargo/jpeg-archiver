@@ -22,3 +22,8 @@ gtest_discover_tests(cli_tests DISCOVERY_MODE PRE_TEST)
 add_executable(core_tests core_test.cpp)
 target_link_libraries(core_tests PRIVATE GTest::gtest_main test_utils jpeg-archiver-core)
 gtest_discover_tests(core_tests DISCOVERY_MODE PRE_TEST)
+
+# Tests of the batch layer: scanner and processFile().
+add_executable(batch_tests batch_test.cpp)
+target_link_libraries(batch_tests PRIVATE GTest::gtest_main test_utils jpeg-archiver-batch)
+gtest_discover_tests(batch_tests DISCOVERY_MODE PRE_TEST)

@@ -17,6 +17,7 @@ find_package(JPEG REQUIRED)
 
 add_subdirectory(third_party/iqa)
 add_subdirectory(core)
+add_subdirectory(batch)
 add_subdirectory(jpeg-archiver-cli)
 if(BUILD_GUI)
     add_subdirectory(jpeg-archiver-gui)
