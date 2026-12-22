@@ -25,27 +25,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build qt6-base-dev libgl-dev libjpeg-turbo8-dev imagemagick
+            cmake ninja-build qt6-base-dev libgl-dev libjpeg-turbo8-dev libgtest-dev
 
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
 
       - name: Build
         run: cmake --build build
 
-      - name: Smoke test CLI
-        # An explicit bash shell runs with -eo pipefail, so a failing CLI fails the step despite `| tee`.
-        shell: bash
-        run: |
-          cli=build/jpeg-archiver-cli/jpeg-archiver-cli
-          convert -size 640x480 plasma:fractal -quality 95 in.jpg
-          "$cli" in.jpg out.jpg 2>&1 | tee first.log
-          grep -q '^DONE ' first.log
-          identify -regard-warnings out.jpg
-          # A second pass must recognise the "processed" marker and not recompress.
-          "$cli" out.jpg out2.jpg 2>&1 | tee second.log
-          grep -q '^COPY ' second.log
-          cmp out.jpg out2.jpg
+      # tests/ runs the CLI as a black box, including the second-pass "processed" marker check.
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
 
   windows:
     name: Windows
@@ -60,8 +50,9 @@ jobs:
           cache: true
 
       # libjpeg-turbo is downloaded and built by jpeg-recompress/FindJpegTurbo.cmake.
+      # Tests stay off until GoogleTest comes from Conan (step 2 of #2).
       - name: Configure
-        run: cmake -S . -B build
+        run: cmake -S . -B build -DBUILD_TESTS=OFF
 
       - name: Build
         run: cmake --build build --config Release
