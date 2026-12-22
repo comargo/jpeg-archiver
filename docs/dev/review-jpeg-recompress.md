@@ -1,13 +1,14 @@
-# Review checklist: jpeg-recompress and its callers
+# Review checklist: the core library and its callers
 
-You review changes to the C/C++ JPEG recompression library in `jpeg-recompress/` and the code that calls it in `jpeg-archiver-cli/` and `jpeg-archiver-gui/`. Start from `git diff` (or the diff against the branch's base). Read `jpeg-recompress/AGENTS.md` for the contract.
+You review changes to the JPEG recompression library in `core/` and the code that calls it in `jpeg-archiver-cli/` and `jpeg-archiver-gui/`. Start from `git diff` (or the diff against the branch's base). Read `core/AGENTS.md` for the algorithm and the contract.
 
 Check for:
 
-1. **Memory**: every `malloc` must have a matching `free` on every path, including early returns, the "already processed" path, and exceptions thrown from libjpeg's `error_exit`. Watch the marker lists (`copy_marker_list` / `destroy_marker_list`) and the `compressed` buffer from `jpeg_mem_dest`.
-2. **Return contract**: the quality return value, the `0` return for a file that was already processed, size 0 meaning skip, and the effect of `config->copy`. The CLI and `MainDialog::processFile` must still read these correctly.
-3. **Exceptions across the C API**: a new code path that can throw must not reach the C CLI without a note about it. The GUI must still catch.
-4. **libjpeg state**: reusing `dinfo`/`cinfo` across attempts, and destroying them twice (the RAII wrappers in `jpeglib_cpp.h` already call `jpeg_destroy_*`).
-5. **Threading**: `processFile` runs on `QtConcurrent` worker threads.
+1. **Return contract**: `recompress()` is `noexcept` and returns `std::expected<Result, Error>`. `quality` and `data` are set only for `Outcome::Recompressed`, and then the data is smaller than the input. Callers must handle every `Outcome` and the `Error` case; for the other outcomes they copy the input themselves.
+2. **Exceptions**: libjpeg errors and the warnings that are not harmless throw `JpegException` from the callbacks in `codec.cpp`. Every such exception, and `std::bad_alloc`, must be caught inside `recompress()`; nothing may escape the `noexcept` function. A new libjpeg call must run under the throwing error manager.
+3. **libjpeg state and memory**: every `jpeg_decompress_struct` / `jpeg_compress_struct` is a `DecompressStruct` / `CompressStruct` (RAII, destroyed once), not reused across images, and the source's `SourceInfo` is never overwritten by a trial decode. Output goes to a `std::vector`, not `malloc`. Buffers passed to libjpeg must outlive the struct that uses them.
+4. **Unchanged behaviour**: the order of qualities the search visits, `defaultTarget()`, the defaults in `Options` and the text of `kProcessedComment` must not change; the golden qualities in `tests/cli_test.cpp` must still pass unchanged.
+5. **Metadata**: no out-of-bounds reads when parsing markers or EXIF (check every length before reading); JFIF and Adobe markers are never copied from the source; with `strip` only ICC, density and orientation survive.
+6. **Threading**: the core keeps no shared mutable state; `MainDialog::processFile` runs on `QtConcurrent` worker threads.
 
 Report only real problems. For each, give the file:line, the inputs or state that trigger it, and what goes wrong. Do not edit files.

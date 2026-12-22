@@ -6,20 +6,24 @@ Instructions for AI coding agents working in this repository.
 
 A GUI (and minimal CLI) front-end that recompresses JPEGs to the lowest quality that still meets a perceptual-similarity target. It re-implements the `jpeg-recompress` algorithm from the jpeg-archive project as an in-process library on top of libjpeg-turbo.
 
-Three CMake targets, configured from the top-level `CMakeLists.txt`:
+CMake targets, configured from the top-level `CMakeLists.txt`:
 
-- `jpeg-recompress/`: the recompression library. Its public API is C; the implementation is C++.
-- `jpeg-archiver-cli/`: a one-file C11 driver.
-- `jpeg-archiver-gui/`: a Qt 6 / C++17 dialog. The executable target is `jpeg-archiver`.
+- `core/`: the recompression library `jpeg-archiver-core` (C++23, no Qt, no file access). Public API: `recompress()` in `recompressor.h`.
+- `jpeg-archiver-cli/`: a one-file C++23 driver.
+- `jpeg-archiver-gui/`: a Qt 6 / C++23 dialog. The executable target is `jpeg-archiver`.
+- `third_party/iqa/`: the vendored image-quality library (C), used by `core/` for SSIM and MS-SSIM. Do not change its code.
+- `tests/`: GoogleTest suites `core_tests` (the core API) and `cli_tests` (the CLI as a black box).
+
+Dependencies: `jpeg-archiver-cli`, `jpeg-archiver-gui` → `core` → `iqa`, libjpeg.
 
 ## Where the instructions live
 
 - `docs/dev/build.md`: building, dependencies and checking a change. Read it before building or checking a change.
-- `jpeg-recompress/AGENTS.md`: the library's algorithm, return contract and error handling. Read it before working in `jpeg-recompress/`.
+- `core/AGENTS.md`: the library's modules, algorithm, return contract and error handling. Read it before working in `core/`.
 - `jpeg-archiver-cli/AGENTS.md`: read it before working in `jpeg-archiver-cli/`.
 - `jpeg-archiver-gui/AGENTS.md`: read it before working in `jpeg-archiver-gui/`.
 - `docs/dev/plan-step.md`: the fixed stages for one step of a multi-step plan, and its roles: the main session orchestrates, an implementer, a verifier and a reviewer do the work.
-- `docs/dev/review-jpeg-recompress.md`: the review checklist for the library and its callers.
+- `docs/dev/review-jpeg-recompress.md`: the review checklist for `core/` and its callers (the file keeps its old name).
 - `scripts/check.sh`: runs the checks of "Checking a change" in `docs/dev/build.md` with short output.
 
 Put a new module-specific instruction in that module's `AGENTS.md`, not here. A module that gets its first `AGENTS.md` also needs a `CLAUDE.md` next to it containing only `@AGENTS.md`; without it Claude Code does not read the module's instructions.
