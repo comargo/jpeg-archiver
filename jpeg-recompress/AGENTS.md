@@ -1,8 +1,3 @@
----
-paths:
-  - "jpeg-recompress/**"
----
-
 # jpeg-recompress library
 
 The public API is C (`jpeg-recompress.h` and `image_compare.h`, wrapped in `extern "C"`), and both front ends depend on it. Keep the headers valid C.
