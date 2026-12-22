@@ -5,9 +5,10 @@
 
 namespace jpeg_archiver::batch {
 
-struct BatchOptions {
-    core::Options recompress;  // passed to core::recompress() unchanged
-    bool overwrite = false;    // replace an existing output file; otherwise it is an error
+struct BatchOptions
+{
+    core::Options recompress; // passed to core::recompress() unchanged
+    bool overwrite = false;   // replace an existing output file; otherwise it is an error
 };
 
-}  // namespace jpeg_archiver::batch
+} // namespace jpeg_archiver::batch

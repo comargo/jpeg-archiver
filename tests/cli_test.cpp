@@ -19,20 +19,21 @@ namespace {
 
 const char kComment[] = "Compressed by jpeg-recompress";
 
-bool hasRecompressComment(const JpegInfo& info)
+bool hasRecompressComment(const JpegInfo &info)
 {
     const size_t len = std::strlen(kComment);
-    return std::any_of(info.markers.begin(), info.markers.end(), [&](const Marker& m) {
-        return m.code == JPEG_COM && m.data.size() >= len &&
-               std::memcmp(m.data.data(), kComment, len) == 0;
+    return std::any_of(info.markers.begin(), info.markers.end(), [&](const Marker &m) {
+        return m.code == JPEG_COM && m.data.size() >= len
+               && std::memcmp(m.data.data(), kComment, len) == 0;
     });
 }
 
-class CliTest : public ::testing::Test {
+class CliTest : public ::testing::Test
+{
 protected:
     void SetUp() override
     {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
+        const auto *info = ::testing::UnitTest::GetInstance()->current_test_info();
         std::string name = std::string(info->test_suite_name()) + "_" + info->name();
         std::replace(name.begin(), name.end(), '/', '_');
         dir_ = fs::temp_directory_path() / ("jpeg-archiver-tests") / name;
@@ -42,7 +43,7 @@ protected:
 
     void TearDown() override
     {
-        if(!HasFailure())
+        if (!HasFailure())
             fs::remove_all(dir_);
     }
 
@@ -91,8 +92,8 @@ TEST_F(CliTest, SecondRunCopiesFileByteForByte)
 TEST_F(CliTest, ExifIsPreserved)
 {
     const Bytes exif = makeExifPayload(6);
-    const Bytes input =
-        encodeJpeg(makeImage(Pattern::Shapes, 400, 300, 3), 98, {{JPEG_APP0 + 1, exif}});
+    const Bytes input
+        = encodeJpeg(makeImage(Pattern::Shapes, 400, 300, 3), 98, {{JPEG_APP0 + 1, exif}});
     writeFile(dir_ / "in.jpg", input);
 
     const RunResult r = runCli(dir_ / "in.jpg", dir_ / "out.jpg", dir_);
@@ -103,11 +104,13 @@ TEST_F(CliTest, ExifIsPreserved)
     ASSERT_LT(output.size(), input.size());
 
     const JpegInfo info = inspectJpeg(output);
-    const auto app1 = std::count_if(info.markers.begin(), info.markers.end(),
-                                    [](const Marker& m) { return m.code == JPEG_APP0 + 1; });
+    const auto app1 = std::count_if(info.markers.begin(), info.markers.end(), [](const Marker &m) {
+        return m.code == JPEG_APP0 + 1;
+    });
     EXPECT_EQ(app1, 1);
-    const auto it = std::find_if(info.markers.begin(), info.markers.end(),
-                                 [](const Marker& m) { return m.code == JPEG_APP0 + 1; });
+    const auto it = std::find_if(info.markers.begin(), info.markers.end(), [](const Marker &m) {
+        return m.code == JPEG_APP0 + 1;
+    });
     ASSERT_NE(it, info.markers.end());
     EXPECT_TRUE(it->data == exif);
 }
@@ -117,12 +120,12 @@ TEST_F(CliTest, CorruptInputIsAnError)
 {
     Bytes truncated = encodeJpeg(makeImage(Pattern::Texture, 320, 240, 4), 95);
     truncated.resize(truncated.size() / 2);
-    const std::pair<const char*, Bytes> inputs[] = {
+    const std::pair<const char *, Bytes> inputs[] = {
         {"empty", {}},
         {"not_jpeg", Bytes{'n', 'o', 't', ' ', 'a', ' ', 'j', 'p', 'e', 'g'}},
         {"truncated", truncated},
     };
-    for(const auto& [name, data] : inputs) {
+    for (const auto &[name, data] : inputs) {
         const fs::path in = dir_ / (std::string(name) + ".jpg");
         const fs::path out = dir_ / (std::string(name) + "_out.jpg");
         writeFile(in, data);
@@ -226,10 +229,12 @@ TEST_F(CliTest, DirectoryIsProcessedRecursively)
 
     const RunResult ok = runCli(in, out, dir_);
     ASSERT_EQ(ok.exitCode, 0) << ok.stderrText;
-    EXPECT_NE(ok.stderrText.find("DONE " + (in / "a.jpg").string() + ","), std::string::npos) << ok.stderrText;
+    EXPECT_NE(ok.stderrText.find("DONE " + (in / "a.jpg").string() + ","), std::string::npos)
+        << ok.stderrText;
     EXPECT_NE(ok.stderrText.find("DONE " + (in / "sub" / "b.JPEG").string() + ","), std::string::npos)
         << ok.stderrText;
-    EXPECT_NE(ok.stderrText.find("COPY " + (in / "sub" / "c.jpg").string()), std::string::npos) << ok.stderrText;
+    EXPECT_NE(ok.stderrText.find("COPY " + (in / "sub" / "c.jpg").string()), std::string::npos)
+        << ok.stderrText;
     EXPECT_NO_THROW(inspectJpeg(readFile(out / "a.jpg")));
     EXPECT_NO_THROW(inspectJpeg(readFile(out / "sub" / "b.JPEG")));
     EXPECT_TRUE(readFile(out / "sub" / "c.jpg") == noGain);
@@ -250,7 +255,7 @@ TEST_F(CliTest, InvalidAttemptsKeepTheDefault)
 {
     // smooth_320x240_q100 below: q=95 with the default 6 attempts, q=81 with 2.
     writeFile(dir_ / "in.jpg", encodeJpeg(makeImage(Pattern::Smooth, 320, 240, 10), 100));
-    for(const char* arg : {"2x", "abc", "-2", "99999999999"}) {
+    for (const char *arg : {"2x", "abc", "-2", "99999999999"}) {
         const RunResult r = runCli(dir_ / "in.jpg", dir_ / "out.jpg", dir_, std::string(arg));
         ASSERT_EQ(r.exitCode, 0) << arg << ": " << r.stderrText;
         EXPECT_EQ(parseQuality(r.stderrText), 95) << arg << ": " << r.stderrText;
@@ -259,22 +264,24 @@ TEST_F(CliTest, InvalidAttemptsKeepTheDefault)
 
 // The quality the search picks for a fixed set of images, recorded from the
 // current implementation. A change here means the search itself changed.
-struct QualityCase {
-    const char* name;
+struct QualityCase
+{
+    const char *name;
     Pattern pattern;
     int width;
     int height;
     std::uint32_t seed;
     int inputQuality;
-    int attempts;  // 0 = CLI default
+    int attempts; // 0 = CLI default
     int expectedQuality;
 };
 
-class CliQualityTest : public CliTest, public ::testing::WithParamInterface<QualityCase> {};
+class CliQualityTest : public CliTest, public ::testing::WithParamInterface<QualityCase>
+{};
 
 TEST_P(CliQualityTest, ChosenQualityIsStable)
 {
-    const QualityCase& c = GetParam();
+    const QualityCase &c = GetParam();
     const Bytes input = encodeJpeg(makeImage(c.pattern, c.width, c.height, c.seed), c.inputQuality);
     writeFile(dir_ / "in.jpg", input);
 
@@ -307,9 +314,8 @@ const QualityCase kQualityCases[] = {
     {"blurred_400x300_q94_10attempts", Pattern::Blurred, 400, 300, 7, 94, 10, 93},
 };
 
-INSTANTIATE_TEST_SUITE_P(Golden, CliQualityTest, ::testing::ValuesIn(kQualityCases),
-                         [](const ::testing::TestParamInfo<QualityCase>& info) {
-                             return std::string(info.param.name);
-                         });
+INSTANTIATE_TEST_SUITE_P(
+    Golden, CliQualityTest, ::testing::ValuesIn(kQualityCases),
+    [](const ::testing::TestParamInfo<QualityCase> &info) { return std::string(info.param.name); });
 
-}  // namespace
+} // namespace

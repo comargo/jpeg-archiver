@@ -14,41 +14,44 @@ namespace {
 
 // The source, decoded once per colour space and never touched again: trial
 // encodes are decoded with their own decompress objects.
-struct SourceImage {
+struct SourceImage
+{
     SourceInfo info;
-    Pixels pixels;                    // what the encoder gets: RGB, or gray for a gray source
-    std::vector<unsigned char> luma;  // grayscale reference for the metric
+    Pixels pixels;                   // what the encoder gets: RGB, or gray for a gray source
+    std::vector<unsigned char> luma; // grayscale reference for the metric
 };
 
-bool isGray(const SourceInfo& info)
+bool isGray(const SourceInfo &info)
 {
     return info.colorSpace == JCS_GRAYSCALE;
 }
 
-bool isSupported(const SourceInfo& info)
+bool isSupported(const SourceInfo &info)
 {
-    if(info.dataPrecision != 8)
+    if (info.dataPrecision != 8)
         return false;
-    switch(info.colorSpace) {
+    switch (info.colorSpace) {
     case JCS_GRAYSCALE:
     case JCS_YCbCr:
     case JCS_RGB:
         return true;
-    default:  // CMYK, YCCK and anything unknown
+    default: // CMYK, YCCK and anything unknown
         return false;
     }
 }
 
-std::optional<Error> validate(const Options& o)
+std::optional<Error> validate(const Options &o)
 {
-    if(o.qualityMin < 1 || o.qualityMax > 100 || o.qualityMin > o.qualityMax)
-        return Error{ErrorCode::InvalidOptions, "qualityMin and qualityMax must satisfy 1 <= min <= max <= 100"};
-    if(o.attempts < 1)
+    if (o.qualityMin < 1 || o.qualityMax > 100 || o.qualityMin > o.qualityMax)
+        return Error{
+            ErrorCode::InvalidOptions,
+            "qualityMin and qualityMax must satisfy 1 <= min <= max <= 100"};
+    if (o.attempts < 1)
         return Error{ErrorCode::InvalidOptions, "attempts must be at least 1"};
     // NaN would make every trial "meet" the target; above 1 none can.
-    if(!std::isfinite(o.target) || o.target > 1.0)
+    if (!std::isfinite(o.target) || o.target > 1.0)
         return Error{ErrorCode::InvalidOptions, "target must be a finite number not above 1"};
-    if(o.method != Method::Ssim && o.method != Method::MsSsim)
+    if (o.method != Method::Ssim && o.method != Method::MsSsim)
         return Error{ErrorCode::InvalidOptions, "unknown method"};
     return std::nullopt;
 }
@@ -58,22 +61,21 @@ Result outcome(Outcome o)
     return Result{o, 0, {}};
 }
 
-Result run(std::span<const unsigned char> jpeg, const Options& options)
+Result run(std::span<const unsigned char> jpeg, const Options &options)
 {
     SourceImage source;
     source.info = readHeader(jpeg);
-    if(std::any_of(source.info.markers.begin(), source.info.markers.end(), isProcessedComment))
+    if (std::any_of(source.info.markers.begin(), source.info.markers.end(), isProcessedComment))
         return outcome(Outcome::AlreadyProcessed);
-    if(!isSupported(source.info))
+    if (!isSupported(source.info))
         return outcome(Outcome::Unsupported);
 
     // A gray source is encoded with one channel, and its decode is already
     // the metric's reference.
-    if(isGray(source.info)) {
+    if (isGray(source.info)) {
         source.pixels = decode(jpeg, JCS_GRAYSCALE);
         source.luma = source.pixels.data;
-    }
-    else {
+    } else {
         source.pixels = decode(jpeg, JCS_RGB);
         source.luma = decode(jpeg, JCS_GRAYSCALE).data;
     }
@@ -83,81 +85,77 @@ Result run(std::span<const unsigned char> jpeg, const Options& options)
     // (or the one where the range has closed) is the final encode.
     int qualityMin = options.qualityMin;
     int qualityMax = options.qualityMax;
-    for(int attempt = 0; attempt < options.attempts; ++attempt) {
+    for (int attempt = 0; attempt < options.attempts; ++attempt) {
         const int quality = (qualityMin + qualityMax) / 2;
         const bool last = attempt + 1 == options.attempts || qualityMin == qualityMax;
 
-        if(last) {
+        if (last) {
             std::vector<Marker> markers = markersToCopy(source.info.markers, options.strip);
-            markers.push_back({JPEG_COM, std::vector<unsigned char>(kProcessedComment.begin(),
-                                                                    kProcessedComment.end())});
-            std::vector<unsigned char> data =
-                encode(source.pixels, {quality, options.progressive, &source.info, markers});
-            if(data.size() >= jpeg.size())
+            markers.push_back(
+                {JPEG_COM,
+                 std::vector<unsigned char>(kProcessedComment.begin(), kProcessedComment.end())});
+            std::vector<unsigned char> data
+                = encode(source.pixels, {quality, options.progressive, &source.info, markers});
+            if (data.size() >= jpeg.size())
                 return outcome(Outcome::NoGain);
             return Result{Outcome::Recompressed, quality, std::move(data)};
         }
 
-        const std::vector<unsigned char> trial = encode(source.pixels, {quality, false, nullptr, {}});
+        const std::vector<unsigned char> trial
+            = encode(source.pixels, {quality, false, nullptr, {}});
         const Pixels trialLuma = decode(trial, JCS_GRAYSCALE);
-        const std::optional<double> metric = compare(source.luma, trialLuma.data,
-                                                     source.pixels.width, source.pixels.height,
-                                                     options.method);
-        if(!metric)
+        const std::optional<double> metric = compare(
+            source.luma, trialLuma.data, source.pixels.width, source.pixels.height, options.method);
+        if (!metric)
             return outcome(Outcome::Unsupported);
 
-        if(*metric < options.target) {
+        if (*metric < options.target) {
             // Too low a quality and already no smaller than the input: a
             // higher quality cannot shrink it either.
-            if(trial.size() >= jpeg.size())
+            if (trial.size() >= jpeg.size())
                 return outcome(Outcome::NoGain);
             qualityMin = std::min(quality + 1, qualityMax);
-        }
-        else {
+        } else {
             qualityMax = std::max(quality - 1, qualityMin);
         }
     }
-    return outcome(Outcome::Unsupported);  // unreachable: attempts >= 1
+    return outcome(Outcome::Unsupported); // unreachable: attempts >= 1
 }
 
-}  // namespace
+} // namespace
 
 namespace {
 
 // Builds an Error without letting an allocation failure escape: the message
 // is dropped if it cannot be copied.
-Error makeError(ErrorCode code, const char* message) noexcept
+Error makeError(ErrorCode code, const char *message) noexcept
 {
     Error error{code, {}};
     try {
         error.message = message;
-    }
-    catch(...) {
+    } catch (...) {
     }
     return error;
 }
 
-}  // namespace
+} // namespace
 
-std::expected<Result, Error> recompress(std::span<const unsigned char> jpeg, const Options& options) noexcept
+std::expected<Result, Error> recompress(
+    std::span<const unsigned char> jpeg, const Options &options) noexcept
 {
     try {
-        if(auto error = validate(options))
+        if (auto error = validate(options))
             return std::unexpected(std::move(*error));
         return run(jpeg, options);
-    }
-    catch(const JpegException& e) {
+    } catch (const JpegException &e) {
         return std::unexpected(makeError(ErrorCode::JpegError, e.what()));
-    }
-    catch(const std::bad_alloc&) {
+    } catch (const std::bad_alloc &) {
         return std::unexpected(makeError(ErrorCode::OutOfMemory, "Out of memory"));
-    }
-    catch(const std::exception& e) {
+    } catch (const std::exception &e) {
         return std::unexpected(makeError(ErrorCode::JpegError, e.what()));
-    }
-    catch(...) {
+    } catch (...) {
         return std::unexpected(makeError(ErrorCode::JpegError, "Unknown error"));
     }
 }
 
-}  // namespace jpeg_archiver::core
+} // namespace jpeg_archiver::core

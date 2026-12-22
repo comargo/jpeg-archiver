@@ -7,23 +7,26 @@
 
 namespace jpeg_archiver::batch {
 
-struct Job {
+struct Job
+{
     std::filesystem::path input;
     std::filesystem::path output;
 };
 
-struct ScanError {
+struct ScanError
+{
     std::filesystem::path path;
     std::string message;
 };
 
-struct ScanResult {
-    std::vector<Job> jobs;  // sorted by input path
+struct ScanResult
+{
+    std::vector<Job> jobs; // sorted by input path
     std::vector<ScanError> errors;
 };
 
 // True for ".jpg" and ".jpeg" in any letter case.
-bool hasJpegExtension(const std::filesystem::path& path);
+bool hasJpegExtension(const std::filesystem::path &path);
 
 // A file input gives one job: to `output`, or to `output / filename` when
 // `output` is an existing directory or ends in a path separator ("out/" names
@@ -40,6 +43,6 @@ bool hasJpegExtension(const std::filesystem::path& path);
 //
 // A missing input, or an output that exists and is not a directory for a
 // directory input, gives a ScanError and no jobs.
-ScanResult scan(const std::filesystem::path& input, const std::filesystem::path& output) noexcept;
+ScanResult scan(const std::filesystem::path &input, const std::filesystem::path &output) noexcept;
 
-}  // namespace jpeg_archiver::batch
+} // namespace jpeg_archiver::batch

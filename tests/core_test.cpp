@@ -30,30 +30,32 @@ Bytes processedComment()
     return bytesOf(core::kProcessedComment);
 }
 
-long countMarkers(const JpegInfo& info, int code, std::string_view prefix = {})
+long countMarkers(const JpegInfo &info, int code, std::string_view prefix = {})
 {
-    return std::count_if(info.markers.begin(), info.markers.end(), [&](const Marker& m) {
-        return m.code == code && m.data.size() >= prefix.size() &&
-               std::equal(prefix.begin(), prefix.end(), m.data.begin(),
-                          [](char a, unsigned char b) { return static_cast<unsigned char>(a) == b; });
+    return std::count_if(info.markers.begin(), info.markers.end(), [&](const Marker &m) {
+        return m.code == code && m.data.size() >= prefix.size()
+               && std::equal(
+                   prefix.begin(), prefix.end(), m.data.begin(),
+                   [](char a, unsigned char b) { return static_cast<unsigned char>(a) == b; });
     });
 }
 
-const Marker* findMarker(const JpegInfo& info, int code, std::string_view prefix)
+const Marker *findMarker(const JpegInfo &info, int code, std::string_view prefix)
 {
-    for(const Marker& m : info.markers) {
-        if(m.code == code && m.data.size() >= prefix.size() &&
-           std::equal(prefix.begin(), prefix.end(), m.data.begin(),
-                      [](char a, unsigned char b) { return static_cast<unsigned char>(a) == b; }))
+    for (const Marker &m : info.markers) {
+        if (m.code == code && m.data.size() >= prefix.size()
+            && std::equal(prefix.begin(), prefix.end(), m.data.begin(), [](char a, unsigned char b) {
+                   return static_cast<unsigned char>(a) == b;
+               }))
             return &m;
     }
     return nullptr;
 }
 
-core::Result recompressOk(const Bytes& input, const core::Options& options = {})
+core::Result recompressOk(const Bytes &input, const core::Options &options = {})
 {
     auto result = core::recompress(input, options);
-    if(!result) {
+    if (!result) {
         ADD_FAILURE() << "recompress failed: " << result.error().message;
         return {};
     }
@@ -64,7 +66,7 @@ core::Result recompressOk(const Bytes& input, const core::Options& options = {})
 Bytes iccPayload()
 {
     Bytes data = bytesOf(std::string_view("ICC_PROFILE\0\1\1", 14));
-    for(int i = 0; i < 200; ++i)
+    for (int i = 0; i < 200; ++i)
         data.push_back(static_cast<unsigned char>(i));
     return data;
 }
@@ -108,7 +110,8 @@ TEST(CoreRecompress, NonProgressiveOption)
 {
     core::Options options;
     options.progressive = false;
-    const core::Result r = recompressOk(encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98), options);
+    const core::Result r
+        = recompressOk(encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98), options);
     ASSERT_EQ(r.outcome, core::Outcome::Recompressed);
     EXPECT_FALSE(inspectJpeg(r.data).progressive);
 }
@@ -133,7 +136,8 @@ TEST(CoreRecompress, InvalidOptionsAreAnError)
 TEST(CoreRecompress, InvalidTargetIsAnError)
 {
     const Bytes input = encodeJpeg(makeImage(Pattern::Shapes, 64, 64, 1), 90);
-    for(double target : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), 1.5}) {
+    for (double target :
+         {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), 1.5}) {
         core::Options options;
         options.target = target;
         auto r = core::recompress(input, options);
@@ -208,7 +212,7 @@ TEST(CoreRecompress, CmykIsUnsupported)
 // search ran on a meaningless score.
 TEST(CoreRecompress, ImageTooSmallForSsimIsUnsupported)
 {
-    for(const auto& [w, h] : {std::pair{1, 1}, std::pair{7, 64}, std::pair{64, 7}}) {
+    for (const auto &[w, h] : {std::pair{1, 1}, std::pair{7, 64}, std::pair{64, 7}}) {
         const Bytes input = encodeJpeg(makeImage(Pattern::Texture, w, h, 1), 95);
         EXPECT_EQ(recompressOk(input).outcome, core::Outcome::Unsupported) << w << "x" << h;
     }
@@ -301,10 +305,11 @@ TEST(CoreRecompress, MetadataIsCopiedWithoutStrip)
 {
     EncodeOptions o;
     o.quality = 98;
-    o.markers = {{JPEG_APP0 + 1, makeExifPayload(6)},
-                 {JPEG_APP0 + 1, xmpPayload()},
-                 {JPEG_APP0 + 2, iccPayload()},
-                 {JPEG_COM, bytesOf("a user comment")}};
+    o.markers
+        = {{JPEG_APP0 + 1, makeExifPayload(6)},
+           {JPEG_APP0 + 1, xmpPayload()},
+           {JPEG_APP0 + 2, iccPayload()},
+           {JPEG_COM, bytesOf("a user comment")}};
     const Bytes input = encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), o);
     const core::Result r = recompressOk(input);
     ASSERT_EQ(r.outcome, core::Outcome::Recompressed);
@@ -326,10 +331,11 @@ TEST(CoreRecompress, StripKeepsIccDensityAndOrientation)
     o.densityUnit = 1;
     o.xDensity = 72;
     o.yDensity = 72;
-    o.markers = {{JPEG_APP0 + 1, makeExifPayload(6)},
-                 {JPEG_APP0 + 1, xmpPayload()},
-                 {JPEG_APP0 + 2, iccPayload()},
-                 {JPEG_APP0 + 13, bytesOf("Photoshop 3.0")}};
+    o.markers
+        = {{JPEG_APP0 + 1, makeExifPayload(6)},
+           {JPEG_APP0 + 1, xmpPayload()},
+           {JPEG_APP0 + 2, iccPayload()},
+           {JPEG_APP0 + 13, bytesOf("Photoshop 3.0")}};
     const Bytes input = encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), o);
     core::Options options;
     options.strip = true;
@@ -339,11 +345,11 @@ TEST(CoreRecompress, StripKeepsIccDensityAndOrientation)
     const JpegInfo info = inspectJpeg(r.data);
     EXPECT_EQ(info.densityUnit, 1);
     EXPECT_EQ(info.xDensity, 72);
-    const Marker* icc = findMarker(info, JPEG_APP0 + 2, "ICC_PROFILE");
+    const Marker *icc = findMarker(info, JPEG_APP0 + 2, "ICC_PROFILE");
     ASSERT_NE(icc, nullptr);
     EXPECT_EQ(icc->data, iccPayload());
     ASSERT_EQ(countMarkers(info, JPEG_APP0 + 1), 1);
-    const Marker* exif = findMarker(info, JPEG_APP0 + 1, "Exif");
+    const Marker *exif = findMarker(info, JPEG_APP0 + 1, "Exif");
     ASSERT_NE(exif, nullptr);
     EXPECT_EQ(core::exifOrientation(exif->data), 6);
     EXPECT_EQ(countMarkers(info, JPEG_APP0 + 13), 0);
@@ -362,16 +368,17 @@ TEST(CoreRecompress, StripWithoutExifWritesNoExif)
 // Old: strncmp over strlen(COMMENT) bytes read past a shorter comment.
 TEST(CoreRecompress, ShortCommentIsNotProcessed)
 {
-    const std::string_view prefix = core::kProcessedComment.substr(0, core::kProcessedComment.size() - 1);
-    const Bytes input = encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98,
-                                   {{JPEG_COM, bytesOf(prefix)}});
+    const std::string_view prefix
+        = core::kProcessedComment.substr(0, core::kProcessedComment.size() - 1);
+    const Bytes input
+        = encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98, {{JPEG_COM, bytesOf(prefix)}});
     EXPECT_EQ(recompressOk(input).outcome, core::Outcome::Recompressed);
 }
 
 TEST(CoreRecompress, EmptyMarkersAreAccepted)
 {
-    const Bytes input = encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 1), 98,
-                                   {{JPEG_COM, {}}, {JPEG_APP0 + 5, {}}});
+    const Bytes input = encodeJpeg(
+        makeImage(Pattern::Shapes, 320, 240, 1), 98, {{JPEG_COM, {}}, {JPEG_APP0 + 5, {}}});
     const core::Result r = recompressOk(input);
     ASSERT_EQ(r.outcome, core::Outcome::Recompressed);
     EXPECT_EQ(countMarkers(inspectJpeg(r.data), JPEG_APP0 + 5), 1);
@@ -397,8 +404,8 @@ TEST(CoreMetadata, ProcessedCommentNeedsTheWholeText)
 
 TEST(CoreMetadata, ExifOrientation)
 {
-    EXPECT_EQ(core::exifOrientation(makeExifPayload(3)), 3);  // little-endian
-    EXPECT_EQ(core::exifOrientation(core::makeOrientationExif(8)), 8);  // big-endian
+    EXPECT_EQ(core::exifOrientation(makeExifPayload(3)), 3);           // little-endian
+    EXPECT_EQ(core::exifOrientation(core::makeOrientationExif(8)), 8); // big-endian
     EXPECT_EQ(core::exifOrientation(makeExifPayload(0)), std::nullopt);
     EXPECT_EQ(core::exifOrientation(makeExifPayload(9)), std::nullopt);
     EXPECT_EQ(core::exifOrientation(xmpPayload()), std::nullopt);
@@ -409,10 +416,10 @@ TEST(CoreMetadata, TruncatedExifIsIgnored)
     // The Orientation value ends at byte 26 of the payload.
     const Bytes exif = makeExifPayload(6);
     ASSERT_EQ(core::exifOrientation(Bytes(exif.begin(), exif.begin() + 26)), 6);
-    for(std::size_t size = 0; size < 26; ++size) {
+    for (std::size_t size = 0; size < 26; ++size) {
         const Bytes cut(exif.begin(), exif.begin() + static_cast<std::ptrdiff_t>(size));
         EXPECT_EQ(core::exifOrientation(cut), std::nullopt) << "size " << size;
     }
 }
 
-}  // namespace
+} // namespace
