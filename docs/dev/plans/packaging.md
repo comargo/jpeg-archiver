@@ -1,0 +1,86 @@
+# Plan: installers and packages
+
+- Tracking issue: #14 (Installers and packages: zip, exe, deb, rpm, .run, Arch Linux)
+- Working branch: `feat/packaging`, from `origin/dev`
+- One step per session: `/plan-step docs/dev/plans/packaging.md <step>` (see `docs/dev/plan-step.md`)
+
+## Goal
+
+Ship both front ends (`jpeg-archiver`, `jpeg-archiver-cli`) as ready-made packages: a portable zip and an NSIS installer for Windows, deb and rpm against the distribution's Qt 6, a self-contained `.run` for any Linux, and an Arch `PKGBUILD`. A tag `vX.Y.Z` builds every package in CI and attaches it to a GitHub release.
+
+## Decisions (made with the user before step 1)
+
+- **Windows installer: CPack NSIS.** Start menu shortcut, uninstaller, an optional PATH entry for the CLI through `CPACK_NSIS_MODIFY_PATH`. Not WiX, not Qt Installer Framework.
+- **Application icon: our own SVG**, drawn in step 1 (an image being compressed; plain shapes, readable at 16×16), MIT like the rest of the project. The PNG sizes and the Windows `.ico` are generated from it once and committed, with the command that regenerates them, so the build needs no SVG tool.
+- **Version: `project(jpeg-archiver VERSION 0.1.0 ...)` is the only source**, SemVer; a release is the tag `v<that version>`. The release job fails if the tag and the `project()` version differ. A build from a tarball without `.git` works.
+- **`.run`: linuxdeploy + linuxdeploy-plugin-qt on an old base**: built in an `ubuntu:22.04` container (glibc 2.35) with the official Qt 6.8 from aqtinstall, packed with makeself. Not Conan `with_qt`, not the system Qt of a current distribution.
+- libjpeg-turbo stays a static library from Conan in every package built with Conan (zip, exe, deb, rpm, `.run`); its license is shipped. The `PKGBUILD` builds without Conan against Arch's `libjpeg-turbo` and `qt6-base`.
+- Qt comes from the distribution in deb, rpm and Arch, and is bundled in zip, exe and `.run`; bundled packages ship Qt's LGPLv3 license.
+- Release builds: `build_type=Release`, `BUILD_TESTS=OFF` (Conan `-o "&:build_tests=False"`).
+
+## Do not change
+
+- `core/`, `batch/` and their behaviour; the recompression algorithm, `core::Options` defaults and the quality reference values in the tests.
+- `third_party/iqa/` code (step 1 only adds a license file next to it, with text copied verbatim from its source headers).
+- The CLI's arguments, status words, `q=` format and exit codes (step 1 only adds `--version`).
+- The existing jobs of `.github/workflows/build.yml` (new jobs go into new workflow files); actions stay pinned to commit SHAs.
+- `conanfile.py` defaults and the static libjpeg-turbo.
+- `scripts/check.sh` and `scripts/lint.sh` behaviour.
+
+## Verification (every step)
+
+- `scripts/check.sh` passes; `-Wall -Wextra` adds no warning; `actionlint` when `.github/workflows/` changed.
+- Every package a step adds is installed on a clean system (a container, or the Windows runner for steps 3 and 6) and checked with the **smoke test**: `jpeg-archiver-cli --version` prints the project version; `jpeg-archiver-cli` recompresses a JPEG made in that system (for example with ImageMagick or `cjpeg`) and exits 0; on Linux the GUI starts with `QT_QPA_PLATFORM=offscreen`, is still running after 5 s, and `ldd` shows no `not found` for either binary; on Windows the GUI starts and is still running after 5 s.
+- A step that adds a package also adds its CI job, which builds the package, runs the smoke test on a clean system and uploads the package as a workflow artifact. Those jobs run on pull requests, so stage 9 of `plan-step` covers them; Windows can only be checked there.
+- `docs/dev/build.md` (and `README.md` for user-facing build instructions) describe what the step added.
+
+## Steps
+
+### 1. Version, install rules, desktop file, icon, licenses — not done
+
+- `project(jpeg-archiver VERSION 0.1.0 LANGUAGES C CXX)` plus `DESCRIPTION` and `HOMEPAGE_URL`; the version reaches the code through one generated header or compile definition.
+- `jpeg-archiver-cli --version` (exact argument, as `argv[1]`) prints `jpeg-archiver-cli <version>` and exits 0; a `cli_tests` case for it. The GUI sets `QApplication::setApplicationVersion` and its window icon.
+- Install rules with `GNUInstallDirs`: both executables (`install(TARGETS jpeg-archiver-cli)` in `cli/`); on Linux and other non-Windows systems the `.desktop` file (`share/applications/`, desktop ID `ru.pp.tower.jpeg-archiver`, from the organisation domain in `gui/main.cpp`; it must pass `desktop-file-validate`) and the icons in `share/icons/hicolor/` (scalable SVG and 16–256 PNG); licenses in `share/licenses/jpeg-archiver/` on Linux, `licenses/` beside the executables on Windows.
+- Licenses installed: `LICENSE` (MIT); `third_party/iqa/LICENSE` (new file: the BSD text copied verbatim from the IQA headers); libjpeg-turbo's license files (from the Conan package's `licenses/` folder when it is static; skipped when libjpeg is a shared system library); the attribution of the toolbar icons in `gui/icons/` — find out where they come from (the names look like Fugue Icons, CC BY 3.0) and add a notice that the README links to.
+- Icon: `packaging/icons/jpeg-archiver.svg`, the generated PNGs and `jpeg-archiver.ico`, and the command that regenerates them (in `packaging/README.md` or `docs/dev/build.md`). On Windows the `.ico` is embedded into `jpeg-archiver.exe` through an `.rc` file.
+- Check: `cmake --install build --prefix <tmp>` (Linux) installs exactly the expected tree; `desktop-file-validate` passes; the installed binaries run (`--version`).
+- Rules: `docs/dev/build.md` gets an "Installing" section (layout, licenses, the icon and how to regenerate it); `cli/AGENTS.md` mentions `--version`; `gui/AGENTS.md` mentions the version, the window icon and the `.desktop` file.
+
+### 2. CPack: DEB and RPM — not done
+
+- A top-level `packaging/CPack.cmake` (included last from `CMakeLists.txt`): package name, version from `project()`, vendor, contact, description, license file, `CPACK_SOURCE_IGNORE_FILES` for the build directories.
+- DEB: `CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON` (dependencies on the distribution's Qt 6 from `dpkg-shlibdeps`), section `graphics`, the `copyright` file Debian expects in `share/doc/jpeg-archiver/`; file name `jpeg-archiver_<version>_<arch>.deb` (`CPACK_DEBIAN_FILE_NAME DEB-DEFAULT`). Clean with `lintian` except for reasons written down in `packaging/README.md`.
+- RPM: automatic `Requires` from rpmbuild, license `MIT and BSD-3-Clause` (plus libjpeg-turbo's), group/summary/URL; `CPACK_RPM_FILE_NAME RPM-DEFAULT`.
+- New workflow `.github/workflows/package.yml` (on pull requests and pushes to `main` and `dev`, and `workflow_dispatch`; all jobs reusable through `workflow_call` for step 6): a deb job on ubuntu-24.04 and an rpm job in a `fedora:latest` container; each builds with Conan in Release without tests, runs `cpack -G DEB` or `-G RPM`, installs the package in a clean container of the same distribution (`apt install ./…deb`, `dnf install ./…rpm`), runs the smoke test and uploads the package.
+- Check locally (podman or docker): build both packages, install each in a clean `ubuntu:24.04` / `fedora` container, smoke test.
+- Rules: `docs/dev/build.md` gets a "Packages" section (how to build each package locally, what the CI job checks); a new `packaging/AGENTS.md` with its `CLAUDE.md` wrapper, listed in the root `AGENTS.md`.
+
+### 3. Windows: Qt deployment, ZIP and NSIS — not done
+
+- Qt runtime with `qt_generate_deploy_app_script` (it runs `windeployqt`) as an `install(SCRIPT)`, only on Windows and only for packaging (an option such as `JPEG_ARCHIVER_DEPLOY_QT`, off by default, so a plain `cmake --install` is unchanged); the MSVC runtime with `InstallRequiredSystemLibraries`; Qt's LGPLv3 notice into `licenses/`.
+- CPack `ZIP` (portable: one top-level folder `jpeg-archiver-<version>-win64/`) and `NSIS`: Start menu shortcut for the GUI, uninstaller, `CPACK_NSIS_MODIFY_PATH ON` (optional PATH entry, off by default in the dialog), the app icon for the installer and the uninstaller, `CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL`.
+- `package.yml`: a Windows job (the toolchain of `build.yml`: MSVC, Visual Studio generator, install-qt-action Qt 6.8, the same Conan settings) that builds both, unzips the zip into an empty directory and runs the smoke test there, installs the exe silently (`/S`), runs the smoke test from the install directory, uninstalls (`/S`) and checks the directory is gone, and uploads both.
+- Not checkable locally: say so in the step report; the result is the CI job on the pull request.
+- Rules: `docs/dev/build.md` and `packaging/AGENTS.md` describe the Windows packages.
+
+### 4. Generic Linux `.run` (makeself, bundled Qt) — not done
+
+- `packaging/linux-run/build.sh`: runs in `ubuntu:22.04` (podman or docker locally, a container job in CI): installs build tools, Qt 6.8 with aqtinstall, Conan; builds Release without tests; installs into an AppDir; `linuxdeploy --plugin qt` collects Qt (xcb platform plugin, image formats needed by the GUI) and the other non-system libraries; `makeself` packs `jpeg-archiver-<version>-linux-x86_64.run`. Tool versions and download checksums pinned in the script.
+- The `.run` installs into `~/.local/opt/jpeg-archiver` by default (or a prefix given as an argument; `/opt/jpeg-archiver` with root), with wrappers or symlinks in `~/.local/bin`, the `.desktop` file and icon with absolute `Exec` paths, and an `uninstall.sh`. Licenses including Qt's LGPLv3 are in the installed tree.
+- `package.yml`: a `.run` job; the smoke test runs in clean `debian:12` and `fedora:latest` containers with no Qt installed (CLI and `ldd`; GUI start offscreen).
+- Rules: `docs/dev/build.md`, `packaging/AGENTS.md`.
+
+### 5. Arch Linux `PKGBUILD` — not done
+
+- `packaging/arch/PKGBUILD` (AUR-style, `pkgname=jpeg-archiver`): `source` is the GitHub tarball of tag `v$pkgver`; `depends=(qt6-base libjpeg-turbo)`, `makedepends=(cmake ninja)`, `checkdepends=(gtest)`; plain CMake without Conan (`find_package` finds the system packages); `check()` runs ctest with `QT_QPA_PLATFORM=offscreen`; licenses via `install -Dm644` into `/usr/share/licenses/$pkgname/` (our install rules already do this: no duplicates); `.SRCINFO` generated with `makepkg --printsrcinfo`.
+- Until a tag exists, checksums cannot be final: the CI job builds the package from the current checkout (a `source` override in the job) in an `archlinux:base-devel` container as a non-root user, runs `namcap` on the PKGBUILD and the package, installs it in a clean `archlinux:base` and runs the smoke test. The release procedure (step 6) says how to update `pkgver`, `sha256sums` and `.SRCINFO` after tagging.
+- Rules: `docs/dev/build.md`, `packaging/AGENTS.md`.
+
+### 6. Release workflow — not done
+
+- `.github/workflows/release.yml` on `push` of tags `v*`: checks that the tag equals `v` + the `project()` version (fails otherwise); calls the package jobs of `package.yml` through `workflow_call`; collects the artifacts, writes `SHA256SUMS`, attaches everything plus the source tarball to a GitHub release (`gh release create`, as a draft so a person publishes it). `permissions: contents: write` only on the release job; actions pinned to SHAs.
+- `docs/dev/release.md`: the release procedure (bump the version in `CMakeLists.txt` in a PR to `dev`, merge to `main`, tag `vX.Y.Z`, review and publish the draft release, update `PKGBUILD` `pkgver`/`sha256sums`/`.SRCINFO` and push to the AUR).
+- Check: `actionlint`; the workflow run on a test tag in a fork or a `v0.0.0-test` tag deleted afterwards (ask the user before pushing any tag).
+- Rules: `AGENTS.md` lists `docs/dev/release.md`; `docs/dev/build.md` CI section describes `package.yml` and `release.yml`.
+
+When step 6 is done, every checkbox of #14 is covered; close the issue with the release.
