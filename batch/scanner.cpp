@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <exception>
 #include <set>
+#include <stop_token>
 #include <string_view>
 #include <system_error>
 #include <type_traits>
@@ -35,16 +36,22 @@ bool equalsIgnoreCase(const fs::path::string_type &a, std::string_view b)
 class Walker
 {
 public:
-    Walker(ScanResult &result, fs::path outputCanonical)
+    Walker(ScanResult &result, fs::path outputCanonical, std::stop_token stop)
         : result_(result)
         , outputCanonical_(std::move(outputCanonical))
+        , stop_(std::move(stop))
     {}
+
+    // A stop was requested; the walk then ends without visiting anything else.
+    bool stopped() const { return stop_.stop_requested(); }
 
     // `dir` is visited once by its canonical path; its JPEG files map to
     // `outDir`. Real subdirectories are walked at once, symlinked ones are
     // left to walkAll().
     void walk(const fs::path &dir, const fs::path &outDir, bool isRoot)
     {
+        if (stopped())
+            return;
         std::error_code ec;
         const fs::path canonical = fs::canonical(dir, ec);
         if (ec) {
@@ -63,6 +70,8 @@ public:
         }
         std::vector<fs::path> subdirs;
         for (const fs::directory_iterator end; it != end; it.increment(ec)) {
+            if (stopped())
+                return;
             const fs::directory_entry &entry = *it;
             // status() follows symlinks. A failed lookup is reported, so that
             // no JPEG is skipped silently; only a broken link that does not
@@ -98,7 +107,7 @@ public:
     void walkAll(const fs::path &root, const fs::path &outRoot)
     {
         walk(root, outRoot, true);
-        while (!deferred_.empty()) {
+        while (!deferred_.empty() && !stopped()) {
             std::vector<std::pair<fs::path, fs::path>> links;
             links.swap(deferred_);
             std::ranges::sort(links);
@@ -115,6 +124,7 @@ private:
 
     ScanResult &result_;
     fs::path outputCanonical_;
+    std::stop_token stop_;
     std::set<fs::path> visited_;
     std::vector<std::pair<fs::path, fs::path>> deferred_; // symlinked directories: (path, output)
 };
@@ -127,8 +137,17 @@ bool hasJpegExtension(const fs::path &path)
     return equalsIgnoreCase(ext, ".jpg") || equalsIgnoreCase(ext, ".jpeg");
 }
 
-ScanResult scan(const fs::path &input, const fs::path &output) noexcept
+ScanResult scan(const fs::path &input, const fs::path &output, const std::stop_token &stop) noexcept
 {
+    // A stopped scan hands back nothing: a partial job list could be taken
+    // for the whole tree.
+    const auto stoppedResult = [] {
+        ScanResult r;
+        r.stopped = true;
+        return r;
+    };
+    if (stop.stop_requested())
+        return stoppedResult();
     ScanResult result;
     try {
         std::error_code ec;
@@ -160,7 +179,10 @@ ScanResult scan(const fs::path &input, const fs::path &output) noexcept
         }
         // The output may not exist yet; then nothing inside the input can be it.
         const fs::path outputCanonical = fs::weakly_canonical(output, ec);
-        Walker(result, ec ? fs::path() : outputCanonical).walkAll(input, output);
+        Walker walker(result, ec ? fs::path() : outputCanonical, stop);
+        walker.walkAll(input, output);
+        if (walker.stopped())
+            return stoppedResult();
         std::ranges::sort(result.jobs, {}, &Job::input);
     } catch (const std::exception &e) { // std::bad_alloc, or a path conversion
         result.jobs.clear();

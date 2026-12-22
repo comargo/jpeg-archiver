@@ -21,6 +21,7 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <stop_token>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -45,7 +46,8 @@ struct MainDialog::ScanOutcome
 
 // Every step here may block on a slow drive, so none of it runs on the main thread.
 MainDialog::ScanOutcome MainDialog::scanInput(
-    const std::filesystem::path &input, const std::filesystem::path &output, bool overwrite) noexcept
+    const std::filesystem::path &input, const std::filesystem::path &output, bool overwrite,
+    const std::stop_token &stop) noexcept
 {
     using Refusal = ScanOutcome::Refusal;
     ScanOutcome outcome;
@@ -61,9 +63,16 @@ MainDialog::ScanOutcome MainDialog::scanInput(
             }
             return outcome;
         }
-        outcome.scan = batch::scan(input, output);
+        outcome.scan = batch::scan(input, output, stop);
         if (!overwrite) {
             for (const batch::Job &job : outcome.scan.jobs) {
+                if (stop.stop_requested()) {
+                    // Abandoned: nobody takes the result, but never hand
+                    // back jobs that skipped this check.
+                    outcome.scan = {};
+                    outcome.scan.stopped = true;
+                    return outcome;
+                }
                 if (job.input.lexically_normal() == job.output.lexically_normal()
                     || std::filesystem::equivalent(job.input, job.output, ec)) {
                     outcome.refusal = Refusal::SameFile;
@@ -153,8 +162,11 @@ MainDialog::MainDialog(QWidget *parent)
 MainDialog::~MainDialog()
 {
     // A scan still going is not waited for: it touches nothing of the dialog
-    // and its watcher goes with the dialog. The processing workers do not
-    // touch the dialog either, but stop them before the watcher goes.
+    // and its watcher goes with the dialog; it is only told to stop, so that
+    // the process can exit soon. The processing workers do not touch the
+    // dialog either, but stop them before the watcher goes.
+    if (m_state == State::Scanning)
+        m_scanStop.request_stop();
     m_futureWatcher->cancel();
     m_futureWatcher->waitForFinished();
     QSettings settings;
@@ -196,7 +208,7 @@ QThreadPool *MainDialog::workerPool()
     return pool;
 }
 
-std::function<void()> MainDialog::scanHook() const
+std::function<void(const std::stop_token &)> MainDialog::scanHook() const
 {
     return {};
 }
@@ -396,15 +408,17 @@ void MainDialog::processFiles()
     ui->progressBar->setRange(0, 0); // busy: the number of files is not known yet
     ui->progressBar->setFormat(tr("Scanning..."));
 
+    m_scanStop = std::stop_source();
     m_scanWatcher = new QFutureWatcher<ScanOutcome>(this);
     connect(m_scanWatcher, &QFutureWatcherBase::finished, this, &MainDialog::onScanFinished);
     m_scanWatcher->setFuture(
         QtConcurrent::run(
-            workerPool(), [input = std::move(input), output = std::move(output),
-                           overwrite = m_config.overwrite(), hook = scanHook()] {
+            workerPool(),
+            [input = std::move(input), output = std::move(output), overwrite = m_config.overwrite(),
+             hook = scanHook(), stop = m_scanStop.get_token()] {
                 if (hook)
-                    hook();
-                return scanInput(input, output, overwrite);
+                    hook(stop);
+                return scanInput(input, output, overwrite, stop);
             }));
 }
 
@@ -414,6 +428,7 @@ void MainDialog::onScanFinished()
     Q_ASSERT(m_state == State::Scanning && m_scanWatcher != nullptr);
     // Take, not copy: the job list may be huge.
     ScanOutcome outcome = m_scanWatcher->future().takeResult();
+    Q_ASSERT(!outcome.scan.stopped); // only an abandoned scan is stopped
     m_scanWatcher->deleteLater();
     m_scanWatcher = nullptr;
 
@@ -456,6 +471,8 @@ void MainDialog::onScanFinished()
 void MainDialog::abandonScan()
 {
     Q_ASSERT(m_state == State::Scanning);
+    // The worker ends soon; its result, if any, is ignored.
+    m_scanStop.request_stop();
     // Disconnect first: a `finished` already queued must not arrive.
     m_scanWatcher->disconnect(this);
     m_scanWatcher->deleteLater();

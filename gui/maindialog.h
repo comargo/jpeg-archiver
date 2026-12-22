@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 
 class ProcessLogModel;
 
@@ -79,10 +80,11 @@ protected:
     virtual void showMessage(const QString &text);
     // Asks whether to interrupt a running job. The default shows a message box.
     virtual bool confirmInterrupt();
-    // A callable that the scan's worker thread runs before scanning; empty by
-    // default. Tests use it to hold a scan. It is taken on the main thread at
-    // Start; the callable must not touch the dialog or throw.
-    virtual std::function<void()> scanHook() const;
+    // A callable that the scan's worker thread runs before scanning, with the
+    // scan's stop token; empty by default. Tests use it to hold a scan and to
+    // see that the scan is stopped. It is taken on the main thread at Start;
+    // the callable must not touch the dialog or throw.
+    virtual std::function<void(const std::stop_token &)> scanHook() const;
     // The same for each file: a callable that a worker runs before it checks
     // the stop flag and processes the file; empty by default. Tests use it to
     // hold files. It is taken on the main thread when the processing starts;
@@ -106,13 +108,15 @@ protected slots:
 private:
     struct ScanOutcome;
     // Runs on a worker thread: the input checks, scan() and the "input is its
-    // own output" check. Touches neither the dialog nor the model.
+    // own output" check, which end early once `stop` is requested. Touches
+    // neither the dialog nor the model.
     static ScanOutcome scanInput(
-        const std::filesystem::path &input, const std::filesystem::path &output,
-        bool overwrite) noexcept;
+        const std::filesystem::path &input, const std::filesystem::path &output, bool overwrite,
+        const std::stop_token &stop) noexcept;
     // Leaves Scanning for Idle and drops the scan's watcher, so its result
-    // never arrives; the scan itself runs to its end on its worker thread.
-    // Does not emit runFinished: the caller does, when it is done.
+    // never arrives, and requests the scan's stop: its worker ends after the
+    // directory entry it is reading. Does not emit runFinished: the caller
+    // does, when it is done.
     void abandonScan();
     void startProcessing(ScanOutcome &outcome);
     // Back to Idle with the controls enabled; does not emit runFinished.
@@ -134,6 +138,9 @@ private:
     // One watcher per scan, so that an abandoned scan cannot deliver its
     // result to a later run.
     QFutureWatcher<ScanOutcome> *m_scanWatcher = nullptr;
+    // The current scan's stop: requested when the scan is abandoned or the
+    // dialog is destroyed. A new one for each scan.
+    std::stop_source m_scanStop;
     State m_state = State::Idle;
     QString m_inputText; // the input field when the run started, for messages
     int m_firstJobKey = 0;
