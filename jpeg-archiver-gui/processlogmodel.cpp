@@ -3,6 +3,8 @@
 
 #include <QIcon>
 
+#include <algorithm>
+
 namespace batch = jpeg_archiver::batch;
 
 ProcessLogModel::ProcessLogModel(QObject *parent)
@@ -104,8 +106,15 @@ QVariant ProcessLogModel::data(const QModelIndex &index, int role) const
 
 void ProcessLogModel::append(const batch::FileReport &report)
 {
-    beginInsertRows(QModelIndex(), static_cast<int>(m_reports.size()), static_cast<int>(m_reports.size()));
-    m_reports.push_back(report);
+    insertOrdered(m_keys.isEmpty() ? 0 : m_keys.last() + 1, report);
+}
+
+void ProcessLogModel::insertOrdered(int key, const batch::FileReport &report)
+{
+    const auto row = static_cast<int>(std::upper_bound(m_keys.cbegin(), m_keys.cend(), key) - m_keys.cbegin());
+    beginInsertRows(QModelIndex(), row, row);
+    m_reports.insert(row, report);
+    m_keys.insert(row, key);
     endInsertRows();
 }
 
@@ -113,6 +122,7 @@ void ProcessLogModel::clear()
 {
     beginResetModel();
     m_reports.clear();
+    m_keys.clear();
     endResetModel();
 }
 

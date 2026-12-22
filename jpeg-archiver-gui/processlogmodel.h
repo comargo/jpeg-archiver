@@ -36,7 +36,12 @@ public:
 
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
 
+    // Adds a row after the last one.
     void append(const jpeg_archiver::batch::FileReport &report);
+    // Adds a row at the place its key gives (rows are sorted by key, equal
+    // keys in insertion order), so that results arriving out of order still
+    // read in scan order.
+    void insertOrdered(int key, const jpeg_archiver::batch::FileReport &report);
     void clear();
 
     const jpeg_archiver::batch::FileReport &report(int row) const;
@@ -48,6 +53,7 @@ public:
 
 private:
     QList<jpeg_archiver::batch::FileReport> m_reports;
+    QList<int> m_keys;  // parallel to m_reports, ascending
 };
 
 #endif // PROCESSLOGMODEL_H

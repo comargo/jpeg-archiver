@@ -62,6 +62,7 @@ private:
     ProcessLogModel *m_logModel;
     QFutureWatcher<jpeg_archiver::batch::FileReport> *m_futureWatcher;
     bool m_processing = false;
+    int m_firstJobKey = 0;
     bool m_closing = false;
     bool m_confirming = false;
     int m_closeCode = 0;

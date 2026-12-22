@@ -201,6 +201,8 @@ void MainDialog::processFiles()
     if(m_processing)
         return;
     toConfig();
+    // A refused attempt must not leave the previous run's rows looking like its result.
+    m_logModel->clear();
 
     const QString inText = ui->inputLineEdit->text().trimmed();
     const QString outText = ui->outputLineEdit->text().trimmed();
@@ -249,7 +251,6 @@ void MainDialog::processFiles()
         }
     }
 
-    m_logModel->clear();
     // Scan errors with jobs left: list them as failed entries and go on.
     for(const batch::ScanError &e : scan.errors) {
         batch::FileReport r;
@@ -259,6 +260,7 @@ void MainDialog::processFiles()
         m_logModel->append(r);
     }
 
+    m_firstJobKey = static_cast<int>(scan.errors.size());
     m_processing = true;
     m_closing = false;
     enableControls(false);
@@ -272,7 +274,8 @@ void MainDialog::processFiles()
 
 void MainDialog::onResultReady(int index)
 {
-    m_logModel->append(m_futureWatcher->resultAt(index));
+    // Results arrive in completion order; the key puts them in scan order.
+    m_logModel->insertOrdered(m_firstJobKey + index, m_futureWatcher->resultAt(index));
 }
 
 void MainDialog::onProcessFinished()

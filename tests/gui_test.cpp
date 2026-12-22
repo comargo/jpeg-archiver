@@ -22,6 +22,7 @@
 #include <QThreadPool>
 
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <string>
 #include <vector>
@@ -49,14 +50,18 @@ public:
     bool interrupt = true;
     int confirmCalls = 0;
     bool finishWhileAsking = false;
+    bool processingOnEntry = false;   // isProcessing() when the box opened
+    bool processingOnReturn = true;   // isProcessing() when it closed
 
 protected:
     void showMessage(const QString &text) override { messages << text; }
     bool confirmInterrupt() override
     {
         ++confirmCalls;
+        processingOnEntry = isProcessing();
         if(finishWhileAsking)
             waitUntil([this] { return !isProcessing(); });
+        processingOnReturn = isProcessing();
         return interrupt;
     }
 };
@@ -147,6 +152,27 @@ TEST(ProcessLogModelTest, RowsComeFromReports)
     EXPECT_EQ(m.rowCount(), 0);
 }
 
+// Keys sort the rows, equal keys keep insertion order, append goes last.
+TEST(ProcessLogModelTest, InsertOrderedSortsByKey)
+{
+    ProcessLogModel m;
+    auto named = [](const char *name) {
+        batch::FileReport r;
+        r.input = name;
+        return r;
+    };
+    m.insertOrdered(3, named("c"));
+    m.insertOrdered(1, named("a"));
+    m.insertOrdered(2, named("b"));
+    m.insertOrdered(2, named("b2"));
+    m.insertOrdered(1, named("a2"));
+    m.append(named("last"));
+    const std::vector<std::string> expected{"a", "a2", "b", "b2", "c", "last"};
+    ASSERT_EQ(m.rowCount(), static_cast<int>(expected.size()));
+    for(int i = 0; i < m.rowCount(); ++i)
+        EXPECT_EQ(m.report(i).input.string(), expected[static_cast<std::size_t>(i)]) << i;
+}
+
 // A size over 1 MiB used to show KB because the second `if` overrode the first.
 TEST(ProcessLogModelTest, SizeUnits)
 {
@@ -189,7 +215,8 @@ TEST(ProcessLogModelTest, MessageEncodingRoundTrips)
 }
 #endif
 
-// Spaces pasted around a path must not end up in the file names.
+// Spaces pasted around a path must not end up in the file names. On Windows
+// only the leading spaces are effectively tested: Win32 strips trailing ones.
 TEST_F(GuiTest, SurroundingSpacesAreTrimmed)
 {
     const fs::path in = makeJpeg(root / "in" / "photo.jpg");
@@ -201,7 +228,11 @@ TEST_F(GuiTest, SurroundingSpacesAreTrimmed)
     run(d);
     EXPECT_TRUE(d.messages.isEmpty());
     EXPECT_TRUE(fs::exists(out));
-    EXPECT_FALSE(fs::exists(root / "out" / "result.jpg  "));
+    // Not fs::exists("result.jpg  "): Windows strips trailing spaces.
+    std::vector<std::string> names;
+    for(const auto &e : fs::directory_iterator(root / "out"))
+        names.push_back(e.path().filename().string());
+    EXPECT_EQ(names, std::vector<std::string>{"result.jpg"});
 }
 
 TEST_F(GuiTest, DirectoryKeepsRelativePaths)
@@ -227,11 +258,47 @@ TEST_F(GuiTest, FailedFileIsLoggedAndOthersGoOn)
     fill(d, root / "in", root / "out");
     run(d);
     ASSERT_EQ(model(d)->rowCount(), 2);
-    int failed = 0;
-    for(int i = 0; i < 2; ++i)
-        failed += model(d)->report(i).status == batch::Status::Failed;
-    EXPECT_EQ(failed, 1);
+    // Rows are in scan (sorted) order: a.jpg, bad.jpg.
+    EXPECT_EQ(model(d)->report(0).input.filename(), "a.jpg");
+    EXPECT_NE(model(d)->report(0).status, batch::Status::Failed);
+    EXPECT_EQ(model(d)->report(1).input.filename(), "bad.jpg");
+    EXPECT_EQ(model(d)->report(1).status, batch::Status::Failed);
     EXPECT_TRUE(fs::exists(root / "out" / "a.jpg"));
+}
+
+// Rows come in scan order although the workers finish in any order.
+TEST_F(GuiTest, RowsAreInScanOrder)
+{
+    if(QThreadPool::globalInstance()->maxThreadCount() < 2)
+        GTEST_SKIP() << "needs at least two worker threads";
+    const int count = 2 * QThreadPool::globalInstance()->maxThreadCount() + 12;
+    std::vector<std::string> expected;
+    for(int i = 0; i < count; ++i) {
+        // Different sizes, so that the completion order differs from the name order.
+        const std::string name = std::format("p{:04}.jpg", i);
+        makeJpeg(root / "in" / name, i % 2 ? 64 : 320, static_cast<std::uint32_t>(i));
+        expected.push_back(name);
+    }
+    TestDialog d;
+    fill(d, root / "in", root / "out");
+    run(d);
+    ASSERT_EQ(model(d)->rowCount(), count);
+    for(int i = 0; i < count; ++i)
+        EXPECT_EQ(model(d)->report(i).input.filename().string(), expected[static_cast<std::size_t>(i)]) << i;
+}
+
+// A refused attempt must not leave the previous rows behind.
+TEST_F(GuiTest, RefusedAttemptClearsTheLog)
+{
+    const fs::path in = makeJpeg(root / "photo.jpg");
+    TestDialog d;
+    fill(d, in, root / "out.jpg");
+    run(d);
+    ASSERT_EQ(model(d)->rowCount(), 1);
+    fill(d, root / "missing.jpg", root / "out2.jpg");
+    start(d);
+    EXPECT_EQ(d.messages.size(), 1);
+    EXPECT_EQ(model(d)->rowCount(), 0);
 }
 
 TEST_F(GuiTest, CyrillicPaths)
@@ -388,7 +455,10 @@ TEST_F(GuiTest, RunFinishesWhileAskingToInterrupt)
     fill(d, root / "in", root / "out");
     d.show();
     start(d);
-    d.close();
+    d.close();  // no events processed since start(): the run is still going
+    EXPECT_EQ(d.confirmCalls, 1);
+    EXPECT_TRUE(d.processingOnEntry);
+    EXPECT_FALSE(d.processingOnReturn);
     EXPECT_FALSE(d.isVisible());
     EXPECT_FALSE(d.isProcessing());
     EXPECT_EQ(model(d)->rowCount(), 5);
@@ -431,6 +501,9 @@ TEST_F(GuiTest, DeclinedInterruptStaysOpenWhenRunFinishes)
     d.show();
     start(d);
     d.close();
+    EXPECT_EQ(d.confirmCalls, 1);
+    EXPECT_TRUE(d.processingOnEntry);
+    EXPECT_FALSE(d.processingOnReturn);
     EXPECT_FALSE(d.isProcessing());
     EXPECT_TRUE(d.isVisible());
 }
