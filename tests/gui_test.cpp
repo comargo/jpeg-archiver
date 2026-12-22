@@ -307,8 +307,9 @@ TEST_F(GuiTest, ScanErrorsComeFirstAndJobsStillRun)
     for (std::size_t i = 0; i < names.size(); ++i) {
         if (names[i] == "bad.jpg")
             testutil::writeFile(in / names[i], {1, 2, 3, 4});
-        else // different sizes, so that the completion order may differ
-            makeJpeg(in / names[i], i % 2 ? 64 : 320, static_cast<std::uint32_t>(i));
+        else // the first job is by far the largest: with two or more workers it
+             // finishes last, so rows appended in completion order would show
+            makeJpeg(in / names[i], i == 0 ? 640 : 64, static_cast<std::uint32_t>(i));
     }
     const std::vector<fs::path> locked{in / "locked1", in / "sub" / "locked2"};
     for (const fs::path &l : locked)
