@@ -34,7 +34,9 @@ if(jpeg_license_configs)
         message(WARNING "libjpeg-turbo comes from Conan, but it has no license folder for "
             "CMAKE_BUILD_TYPE '${CMAKE_BUILD_TYPE}': its license will not be installed")
     endif()
+    # CPack runs this script with its own policy settings: IN_LIST needs CMP0057.
     install(CODE "
+        cmake_policy(SET CMP0057 NEW)
         string(TOUPPER \"\${CMAKE_INSTALL_CONFIG_NAME}\" config_upper)
         set(licensed_configs \"${jpeg_license_configs}\")
         if(NOT config_upper IN_LIST licensed_configs)

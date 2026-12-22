@@ -1,0 +1,209 @@
+name: Package
+
+# Linux packages built against the distribution's Qt 6, each installed on a
+# clean system of its distribution and checked with packaging/smoke-test.sh.
+# Also callable from other workflows (workflow_call), so that the release
+# workflow can reuse every job; the packages are uploaded as artifacts
+# jpeg-archiver-deb and jpeg-archiver-rpm.
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# The event name is part of the group: a run started by a caller through
+# workflow_call (github.event_name is the caller's event, github.workflow the
+# caller's workflow) must not cancel, or wait for, a run of this workflow.
+concurrency:
+  group: package-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# libjpeg-turbo comes from Conan (static), Qt from the distribution. Release
+# build without tests: `-o "&:build_tests=False"`.
+jobs:
+  deb:
+    name: DEB build
+    runs-on: ubuntu-24.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build qt6-base-dev qt6-qpa-plugins libgl-dev lintian
+
+      - name: Install Conan
+        run: |
+          pipx install "conan>=2.0,<3"
+          conan profile detect --force
+
+      # A new compiler gets a fresh cache: Conan builds libjpeg-turbo with it.
+      - name: Read the compiler version
+        id: compiler
+        run: echo "id=gcc$(gcc -dumpversion)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Conan packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-package-${{ runner.os }}-${{ steps.compiler.outputs.id }}-${{ hashFiles('conanfile.py') }}
+          restore-keys: conan-package-${{ runner.os }}-${{ steps.compiler.outputs.id }}-
+
+      - name: Install dependencies
+        run: >-
+          conan install . --build=missing -s build_type=Release
+          -o "&:build_tests=False"
+          -c tools.cmake.cmaketoolchain:generator=Ninja
+
+      - name: Configure
+        run: cmake --preset conan-release
+
+      - name: Build
+        run: cmake --build --preset conan-release
+
+      - name: Package
+        run: cpack -G DEB
+        working-directory: build/Release
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/Release/CMakeCache.txt)" >> "$GITHUB_OUTPUT"
+
+      # The libjpeg-turbo that is linked statically (embedded-library) and the
+      # missing man pages are known, see packaging/README.md.
+      - name: Lintian
+        run: >-
+          lintian --fail-on error,warning
+          --suppress-tags embedded-library,no-manual-page
+          build/Release/jpeg-archiver_*.deb
+
+      - name: Upload the package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: jpeg-archiver-deb
+          path: build/Release/jpeg-archiver_*.deb
+          if-no-files-found: error
+
+  deb-install:
+    name: DEB install and smoke test
+    needs: deb
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download the package
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: jpeg-archiver-deb
+          path: package
+
+      # The test JPEG is made with ImageMagick.
+      - name: Install the package
+        run: |
+          apt-get install -y --no-install-recommends imagemagick
+          apt-get install -y ./package/jpeg-archiver_*.deb
+
+      - name: Smoke test
+        run: packaging/smoke-test.sh "${{ needs.deb.outputs.version }}"
+
+  rpm:
+    name: RPM build
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # git for the checkout, tar and zstd for the cache.
+      - name: Install system packages
+        run: >-
+          dnf install -y git tar zstd cmake ninja-build gcc-c++ make rpm-build
+          python3-pip qt6-qtbase-devel mesa-libGL-devel
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Conan
+        run: |
+          pip install "conan>=2.0,<3"
+          conan profile detect --force
+
+      # A new Fedora or compiler gets a fresh cache.
+      - name: Read the compiler version
+        id: compiler
+        run: echo "id=fedora$(. /etc/os-release && echo "$VERSION_ID")-gcc$(gcc -dumpversion)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Conan packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-package-${{ steps.compiler.outputs.id }}-${{ hashFiles('conanfile.py') }}
+          restore-keys: conan-package-${{ steps.compiler.outputs.id }}-
+
+      - name: Install dependencies
+        run: >-
+          conan install . --build=missing -s build_type=Release
+          -o "&:build_tests=False"
+          -c tools.cmake.cmaketoolchain:generator=Ninja
+
+      - name: Configure
+        run: cmake --preset conan-release
+
+      - name: Build
+        run: cmake --build --preset conan-release
+
+      - name: Package
+        run: cpack -G RPM
+        working-directory: build/Release
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/Release/CMakeCache.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: jpeg-archiver-rpm
+          path: build/Release/jpeg-archiver-*.rpm
+          if-no-files-found: error
+
+  rpm-install:
+    name: RPM install and smoke test
+    needs: rpm
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - name: Install git
+        run: dnf install -y git
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download the package
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: jpeg-archiver-rpm
+          path: package
+
+      # The test JPEG is made with ImageMagick.
+      - name: Install the package
+        run: |
+          dnf install -y ImageMagick
+          dnf install -y ./package/jpeg-archiver-*.rpm
+
+      - name: Smoke test
+        run: packaging/smoke-test.sh "${{ needs.rpm.outputs.version }}"

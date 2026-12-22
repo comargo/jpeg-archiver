@@ -46,3 +46,5 @@ if(BUILD_TESTS)
 endif()
 
 include(cmake/InstallExtras.cmake)
+
+include(packaging/CPack.cmake)

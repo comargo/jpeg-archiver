@@ -59,6 +59,26 @@ Licenses: our `LICENSE` (MIT); `third_party/iqa/LICENSE` (the BSD text of the IQ
 
 The application icon is `packaging/icons/jpeg-archiver.svg` (our own, MIT). The PNGs (`packaging/icons/<N>x<N>/jpeg-archiver.png`, N = 16, 24, 32, 48, 64, 128, 256) and `jpeg-archiver.ico` are generated from it and committed, so the build needs no SVG tool. After changing the SVG run `packaging/icons/generate.sh` (needs `rsvg-convert` and ImageMagick `magick`) and commit the result.
 
+## Packages
+
+The DEB and the RPM are built with CPack (`packaging/CPack.cmake`, included last from the top-level `CMakeLists.txt`) from the install tree of "Installing", with the distribution's Qt 6 and libjpeg-turbo from Conan (static), in Release without tests. File names: `jpeg-archiver_<version>_<arch>.deb` and `jpeg-archiver-<version>-1.<arch>.rpm` (the RPM release is CPack's default, `1`). Dependencies are found automatically: `dpkg-shlibdeps` for the DEB (plus an explicit `qt6-qpa-plugins`, the run-time platform plugins), `rpmbuild` for the RPM (`qt6-qtbase-gui`, which has the plugins, comes with `libQt6Gui.so.6`). The DEB alone also gets `share/doc/jpeg-archiver/copyright` (DEP-5) and `changelog.gz`, added by a CPack pre-build script (`packaging/deb/add-docs.cmake`), so a plain `cmake --install` is unchanged. The RPM does not own `/usr/share/applications`, `/usr/share/licenses`, `/usr/share/icons/hicolor/...`.
+
+Build a package locally on a matching system (a container works; the host's Qt is of no use for another distribution):
+
+```sh
+conan install . --build=missing -s build_type=Release -o "&:build_tests=False" \
+  -c tools.cmake.cmaketoolchain:generator=Ninja
+cmake --preset conan-release
+cmake --build --preset conan-release
+(cd build/Release && cpack -G DEB)   # or -G RPM; the package is in build/Release/
+```
+
+- DEB, on Ubuntu 24.04 (`podman run --rm -it -v "$PWD":/src:ro ubuntu:24.04`, set `DEBIAN_FRONTEND=noninteractive`, work on a copy of `/src` without `build*/` and `CMakeUserPresets.json`): `apt-get update`, `apt-get install -y --no-install-recommends ninja-build cmake g++ git ca-certificates pipx qt6-base-dev qt6-qpa-plugins libgl-dev dpkg-dev lintian`, `pipx install "conan>=2.0,<3"`, `export PATH="$HOME/.local/bin:$PATH"` (where pipx puts `conan`), `conan profile detect`, then the commands above. Check it with `lintian --fail-on error,warning --suppress-tags embedded-library,no-manual-page <deb>` (the suppressed tags are explained in `packaging/README.md`).
+- RPM, on Fedora (`fedora:latest`): `dnf install -y cmake ninja-build gcc-c++ git make rpm-build python3-pip qt6-qtbase-devel mesa-libGL-devel tar`, `pip install "conan>=2.0,<3"` (as root `conan` lands in `/usr/local/bin`, already on `PATH`), `conan profile detect`, then the commands above.
+- Smoke test, in a clean container of the same distribution: install the package (`apt install ./jpeg-archiver_0.1.0_amd64.deb`, `dnf install ./jpeg-archiver-0.1.0-1.x86_64.rpm`) and ImageMagick (the test JPEG) and run `packaging/smoke-test.sh 0.1.0`. It checks `jpeg-archiver-cli --version`, `ldd` of both programs (no `not found`), a recompression of a JPEG made on the system (exit 0 and a `DONE` status line, not `COPY`) and that the GUI (`QT_QPA_PLATFORM=offscreen`) is still running after 5 s.
+
+`.github/workflows/package.yml` does the same on pull requests and pushes to `main` and `dev`: `deb` (ubuntu-24.04: build, `cpack -G DEB`, lintian, upload `jpeg-archiver-deb`), `deb-install` (`ubuntu:24.04` container: install the artifact, smoke test), `rpm` (`fedora:latest` container: build, `cpack -G RPM`, upload `jpeg-archiver-rpm`) and `rpm-install` (`fedora:latest` container: install, smoke test). The workflow is also callable (`workflow_call`) for the release workflow.
+
 ## Formatting and static analysis
 
 `scripts/lint.sh` checks our code (`core/`, `batch/`, `cli/`, `gui/`, `tests/`); `third_party/` and the files Qt generates (`*_autogen/`) are never checked or changed. It needs `bash`, `git` and `python3`.
@@ -107,3 +127,5 @@ The Linux and Windows jobs install Conan with `pipx`, cache `~/.conan2/p` with `
 
 - Linux (ubuntu-24.04, GCC 13, Ninja): packages from apt, installed with `--no-install-recommends`: `ninja-build`, `qt6-base-dev`, `qt6-qpa-plugins` (the offscreen plugin of `gui_tests`) and `libgl-dev`. On 24.04 `libgl-dev` and `qt6-qpa-plugins` are dependencies of `qt6-base-dev` that the workflow lists explicitly. It configures with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` and, after the tests, runs `scripts/lint.sh tidy build/Release` with `clang-tidy==23.1.8` from PyPI.
 - Windows (MSVC, Visual Studio generator): Qt 6.8 from install-qt-action, `-s compiler.cppstd=17` for GoogleTest; presets `conan-default` (configure) and `conan-release` (build, test). Windows cannot be checked locally.
+
+`.github/workflows/package.yml` (pull requests, pushes to `main` and `dev`, `workflow_dispatch`, `workflow_call`) builds the packages and installs them on a clean system: see "Packages". Its jobs are separate from `build.yml`; the Conan cache keys start with `conan-package-`.
