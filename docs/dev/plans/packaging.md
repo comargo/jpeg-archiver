@@ -48,7 +48,9 @@ Done in 51de39f. Notes for later steps: the Windows layout (executables and `lic
 - Check: `cmake --install build --prefix <tmp>` (Linux) installs exactly the expected tree; `desktop-file-validate` passes; the installed binaries run (`--version`).
 - Rules: `docs/dev/build.md` gets an "Installing" section (layout, licenses, the icon and how to regenerate it); `cli/AGENTS.md` mentions `--version`; `gui/AGENTS.md` mentions the version, the window icon and the `.desktop` file.
 
-### 2. CPack: DEB and RPM — not done
+### 2. CPack: DEB and RPM — done (6bff0f6)
+
+Done in 6bff0f6. Notes for later steps: `packaging/smoke-test.sh <version> [<bin dir>]` is the shared smoke test (steps 3–4 reuse it; it always checks the GUI, so packages are built with `BUILD_GUI` on, and a CLI-only package is not supported: its metadata would still name the Fugue icons' CC-BY-3.0); `packaging/cpack-generator.cmake` (`CPACK_PROJECT_CONFIG_FILE`) is where per-generator settings go (the `/usr` prefix of DEB and RPM; a global prefix breaks the source package); `cmake/InstallExtras.cmake`'s `install(CODE)` needed `cmake_policy(SET CMP0057 NEW)` for cpack; lintian suppresses only `embedded-library` and `no-manual-page` (reasons in `packaging/README.md`); no rpmlint run. The workflow itself has run only through `actionlint`: its first real run is on the pull request.
 
 - A top-level `packaging/CPack.cmake` (included last from `CMakeLists.txt`): package name, version from `project()`, vendor, contact, description, license file, `CPACK_SOURCE_IGNORE_FILES` for the build directories.
 - DEB: `CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON` (dependencies on the distribution's Qt 6 from `dpkg-shlibdeps`), section `graphics`, the `copyright` file Debian expects in `share/doc/jpeg-archiver/`; file name `jpeg-archiver_<version>_<arch>.deb` (`CPACK_DEBIAN_FILE_NAME DEB-DEFAULT`). Clean with `lintian` except for reasons written down in `packaging/README.md`.
