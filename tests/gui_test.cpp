@@ -298,6 +298,72 @@ TEST_F(GuiTest, RowsAreInScanOrder)
             << i;
 }
 
+// Issue #13: scan errors with jobs left are logged as ERR rows first, then the
+// jobs run and their rows follow in scan order.
+TEST_F(GuiTest, ScanErrorsComeFirstAndJobsStillRun)
+{
+    const fs::path in = root / "in";
+    const std::vector<std::string> names{"a.jpg", "bad.jpg", "c.jpg", "d.jpg", "e.jpg"};
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (names[i] == "bad.jpg")
+            testutil::writeFile(in / names[i], {1, 2, 3, 4});
+        else // different sizes, so that the completion order may differ
+            makeJpeg(in / names[i], i % 2 ? 64 : 320, static_cast<std::uint32_t>(i));
+    }
+    const std::vector<fs::path> locked{in / "locked1", in / "sub" / "locked2"};
+    for (const fs::path &l : locked)
+        makeJpeg(l / "hidden.jpg");
+    makeJpeg(in / "sub" / "f.jpg");
+    // Give the permissions back even if an assertion returns early, so that
+    // QTemporaryDir can remove the tree.
+    struct Unlock
+    {
+        const std::vector<fs::path> &dirs;
+        ~Unlock()
+        {
+            std::error_code ec;
+            for (const fs::path &d : dirs)
+                fs::permissions(d, fs::perms::owner_all, fs::perm_options::add, ec);
+        }
+    } unlock{locked};
+    for (const fs::path &l : locked)
+        fs::permissions(l, fs::perms::none);
+    std::error_code ec;
+    if (fs::directory_iterator(locked[0], ec); !ec)
+        GTEST_SKIP() << "permissions do not stop reading (root?)";
+
+    TestDialog d;
+    fill(d, in, root / "out");
+    run(d);
+    EXPECT_TRUE(d.messages.isEmpty());
+
+    ProcessLogModel *m = model(d);
+    ASSERT_EQ(m->rowCount(), 8);
+    // The scan errors first, in scan order.
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_EQ(m->report(i).input, locked[static_cast<std::size_t>(i)]) << i;
+        EXPECT_EQ(m->report(i).status, batch::Status::Failed) << i;
+        EXPECT_FALSE(m->report(i).message.empty()) << i;
+        EXPECT_EQ(m->index(i, ProcessLogModel::Status).data().toString(), "ERR") << i;
+    }
+    // Then every job, sorted by input as scan() returns them.
+    const std::vector<fs::path> jobs{in / "a.jpg", in / "bad.jpg", in / "c.jpg",
+                                     in / "d.jpg", in / "e.jpg",   in / "sub" / "f.jpg"};
+    for (std::size_t j = 0; j < jobs.size(); ++j) {
+        const int row = 2 + static_cast<int>(j);
+        const batch::FileReport &r = m->report(row);
+        EXPECT_EQ(r.input, jobs[j]) << row;
+        if (jobs[j].filename() == "bad.jpg") {
+            EXPECT_EQ(r.status, batch::Status::Failed) << row;
+            EXPECT_FALSE(fs::exists(root / "out" / "bad.jpg"));
+        } else {
+            EXPECT_NE(r.status, batch::Status::Failed) << row << ": " << r.message;
+            EXPECT_TRUE(fs::exists(root / "out" / fs::relative(jobs[j], in))) << row;
+        }
+    }
+    EXPECT_FALSE(fs::exists(root / "out" / "locked1"));
+}
+
 // A refused attempt must not leave the previous rows behind.
 TEST_F(GuiTest, RefusedAttemptClearsTheLog)
 {
