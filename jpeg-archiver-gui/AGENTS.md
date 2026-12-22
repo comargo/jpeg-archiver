@@ -1,8 +1,3 @@
----
-paths:
-  - "jpeg-archiver-gui/**"
----
-
 # jpeg-archiver-gui
 
 A Qt 6 / C++23 dialog built with AUTOMOC, AUTOUIC and AUTORCC. The executable target is `jpeg-archiver`.
