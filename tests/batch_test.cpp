@@ -13,6 +13,10 @@
 #include <system_error>
 #include <vector>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
 namespace fs = std::filesystem;
 namespace batch = jpeg_archiver::batch;
 using namespace testutil;
@@ -258,6 +262,54 @@ TEST_F(BatchTest, ScanReportsUnreadableDirectoryAndGoesOn)
     EXPECT_EQ(relativeInputs(r, in), expected);
     ASSERT_EQ(r.errors.size(), 1u);
     EXPECT_EQ(r.errors[0].path, in / "locked");
+}
+
+// Sourcery review of PR #8: a status lookup error (here a broken link named
+// like a JPEG) skipped the entry silently, so the CLI reported success.
+TEST_F(BatchTest, ScanReportsBrokenJpegLink)
+{
+    const fs::path in = dir_ / "in";
+    fs::create_directories(in);
+    writeFile(in / "a.jpg", Bytes{1});
+    std::error_code ec;
+    fs::create_symlink(in / "missing.jpg", in / "broken.jpg", ec);
+    if(!ec)
+        fs::create_symlink(in / "missing.txt", in / "broken.txt", ec);
+    if(ec)
+        GTEST_SKIP() << "cannot create a symlink: " << ec.message();
+
+    const batch::ScanResult r = batch::scan(in, dir_ / "out");
+    const std::vector<std::string> expected = {"a.jpg"};
+    EXPECT_EQ(relativeInputs(r, in), expected);
+    ASSERT_EQ(r.errors.size(), 1u);  // broken.txt does not count
+    EXPECT_EQ(r.errors[0].path, in / "broken.jpg");
+}
+
+// Sourcery review of PR #8: a FIFO input blocked the read forever (and a
+// device could fill the memory).
+TEST_F(BatchTest, NonRegularInputIsRejected)
+{
+#ifdef _WIN32
+    GTEST_SKIP() << "no FIFOs";
+#else
+    const fs::path fifo = dir_ / "pipe.jpg";
+    ASSERT_EQ(::mkfifo(fifo.c_str(), 0600), 0);
+
+    const batch::ScanResult r = batch::scan(fifo, dir_ / "out.jpg");
+    EXPECT_TRUE(r.jobs.empty());
+    ASSERT_EQ(r.errors.size(), 1u);
+    EXPECT_EQ(r.errors[0].path, fifo);
+
+    fs::create_directories(dir_ / "in");
+    ASSERT_EQ(::mkfifo((dir_ / "in" / "pipe.jpg").c_str(), 0600), 0);
+    EXPECT_TRUE(batch::scan(dir_ / "in", dir_ / "out").jobs.empty());
+
+    // processFile on its own (a job built by hand) must not block either.
+    const batch::FileReport report = batch::processFile({fifo, dir_ / "out.jpg"}, {});
+    EXPECT_EQ(report.status, batch::Status::Failed);
+    EXPECT_EQ(report.message, "not a regular file");
+    EXPECT_FALSE(fs::exists(dir_ / "out.jpg"));
+#endif
 }
 
 TEST_F(BatchTest, ProcessRecompressesAndCreatesDirectories)

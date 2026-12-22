@@ -55,6 +55,17 @@ std::string errnoMessage(int error)
 
 std::optional<Bytes> readFile(const fs::path& path, std::string& error)
 {
+    // Only regular files: opening a FIFO blocks, and a device may never end.
+    std::error_code ec;
+    const fs::file_status status = fs::status(path, ec);
+    if(ec) {
+        error = ec.message();
+        return std::nullopt;
+    }
+    if(!fs::is_regular_file(status)) {
+        error = "not a regular file";
+        return std::nullopt;
+    }
     errno = 0;
     FilePtr file(openFile(path, false));
     if(!file) {
@@ -118,6 +129,27 @@ FilePtr createTemporary(const fs::path& dir, fs::path& tempPath, std::string& er
     return nullptr;
 }
 
+// Removes a file this call created unless disarmed: also when an exception
+// unwinds, so neither a partial output nor a temporary is left behind.
+class RemoveOnExit {
+public:
+    explicit RemoveOnExit(fs::path path) noexcept : path_(std::move(path)) {}
+    RemoveOnExit(const RemoveOnExit&) = delete;
+    RemoveOnExit& operator=(const RemoveOnExit&) = delete;
+    ~RemoveOnExit()
+    {
+        if(armed_) {
+            std::error_code ec;
+            fs::remove(path_, ec);
+        }
+    }
+    void disarm() noexcept { armed_ = false; }
+
+private:
+    fs::path path_;
+    bool armed_ = true;
+};
+
 // Without overwrite: creates `output` exclusively, so a file that appeared
 // since the check is never replaced. On failure only this new file is removed.
 bool writeNew(const fs::path& output, std::span<const unsigned char> data, std::string& error)
@@ -128,11 +160,10 @@ bool writeNew(const fs::path& output, std::span<const unsigned char> data, std::
         error = errnoMessage(errno);
         return false;
     }
-    if(!writeAndClose(std::move(file), data, error)) {
-        std::error_code ec;
-        fs::remove(output, ec);
+    RemoveOnExit created(output);
+    if(!writeAndClose(std::move(file), data, error))
         return false;
-    }
+    created.disarm();
     return true;
 }
 
@@ -146,23 +177,21 @@ bool replaceFile(const fs::path& output, std::span<const unsigned char> data, st
     FilePtr file = createTemporary(output.parent_path(), tempPath, error);
     if(!file)
         return false;
+    RemoveOnExit temporary(tempPath);
 
     std::error_code ec;
     const fs::file_status existing = fs::status(output, ec);
     if(!ec && fs::is_regular_file(existing))
         fs::permissions(tempPath, existing.permissions(), ec);  // best effort
 
-    if(!writeAndClose(std::move(file), data, error)) {
-        fs::remove(tempPath, ec);
+    if(!writeAndClose(std::move(file), data, error))
         return false;
-    }
     fs::rename(tempPath, output, ec);
     if(ec) {
         error = ec.message();
-        std::error_code removeEc;
-        fs::remove(tempPath, removeEc);
         return false;
     }
+    temporary.disarm();
     return true;
 }
 
@@ -226,13 +255,16 @@ FileReport processFile(const Job& job, const BatchOptions& options) noexcept
         const bool recompressed = result->outcome == core::Outcome::Recompressed;
         // The core never returns a copy of the input: copy it here.
         const Bytes& output = recompressed ? result->data : *input;
+        // Everything that can throw happens before the write: once the
+        // output is written, the report must say so.
+        std::string reason = copyReason(result->outcome);
         if(!writeFile(job.output, output, options.overwrite, report.message))
             return report;
 
         report.status = recompressed ? Status::Recompressed : Status::Copied;
         report.quality = recompressed ? result->quality : 0;
         report.outSize = output.size();
-        report.message = copyReason(result->outcome);
+        report.message = std::move(reason);
     }
     catch(const std::exception& e) {  // std::bad_alloc, std::random_device, path conversion
         report.status = Status::Failed;

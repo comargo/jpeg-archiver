@@ -63,9 +63,16 @@ public:
         std::vector<fs::path> subdirs;
         for(const fs::directory_iterator end; it != end; it.increment(ec)) {
             const fs::directory_entry& entry = *it;
-            // status() follows symlinks; a broken link is neither a file nor a directory.
+            // status() follows symlinks. A failed lookup is reported, so that
+            // no JPEG is skipped silently; only a broken link that does not
+            // look like a JPEG is ignored.
             std::error_code statusEc;
             const fs::file_status status = entry.status(statusEc);
+            if(statusEc) {
+                if(statusEc != std::errc::no_such_file_or_directory || hasJpegExtension(entry.path()))
+                    addError(entry.path(), statusEc);
+                continue;
+            }
             if(fs::is_directory(status)) {
                 std::error_code linkEc;
                 if(entry.is_symlink(linkEc))
@@ -131,7 +138,12 @@ ScanResult scan(const fs::path& input, const fs::path& output) noexcept
             return result;
         }
 
-        if(!fs::is_directory(inputStatus)) {
+        if(!fs::is_directory(inputStatus) && !fs::is_regular_file(inputStatus)) {
+            // A FIFO or a device could block the read or never end.
+            result.errors.push_back({input, "not a regular file"});
+            return result;
+        }
+        if(fs::is_regular_file(inputStatus)) {
             // "out/" names a directory even before it exists.
             const bool toDirectory = !output.has_filename() || fs::is_directory(output, ec);
             result.jobs.push_back({input, toDirectory ? output / input.filename() : output});

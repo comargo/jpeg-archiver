@@ -37,23 +37,22 @@ std::string displayPath(const std::filesystem::path& path)
     }
 }
 
-// Prints the status line; returns false for a failed file.
-bool printReport(const batch::FileReport& r)
+// Prints the status line of one file.
+void printReport(const batch::FileReport& r)
 {
     const std::string in = displayPath(r.input);
     switch(r.status) {
     case batch::Status::Recompressed:
         report(std::format("DONE {}, q={}, original={}, new={}, ratio={}%\n", in, r.quality, r.inSize,
                            r.outSize, 100 * r.outSize / r.inSize));
-        return true;
+        return;
     case batch::Status::Copied:
         report(std::format("COPY {}\n", in));
-        return true;
+        return;
     case batch::Status::Failed:
         break;
     }
     report(std::format("ERR  {} {}\n", in, r.message));
-    return false;
 }
 
 // Parses a positive number; anything else (0, junk, out of range) gives 0,
@@ -82,8 +81,18 @@ int run(const char* input, const char* output, int attempts)
         ok = false;
     }
     for(const batch::Job& job : scan.jobs) {
-        if(!printReport(batch::processFile(job, options)))
+        const batch::FileReport r = batch::processFile(job, options);
+        if(r.status == batch::Status::Failed)
             ok = false;
+        // A status line that cannot be formatted (std::bad_alloc) must not
+        // stop the remaining files.
+        try {
+            printReport(r);
+        }
+        catch(const std::exception& e) {
+            std::fprintf(stderr, "ERR  (status of a file not printed: %s)\n", e.what());
+            ok = false;
+        }
     }
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
