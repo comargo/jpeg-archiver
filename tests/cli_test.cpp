@@ -22,7 +22,7 @@ const char kComment[] = "Compressed by jpeg-recompress";
 bool hasRecompressComment(const JpegInfo &info)
 {
     const size_t len = std::strlen(kComment);
-    return std::any_of(info.markers.begin(), info.markers.end(), [&](const Marker &m) {
+    return std::ranges::any_of(info.markers, [&](const Marker &m) {
         return m.code == JPEG_COM && m.data.size() >= len
                && std::memcmp(m.data.data(), kComment, len) == 0;
     });
@@ -35,7 +35,7 @@ protected:
     {
         const auto *info = ::testing::UnitTest::GetInstance()->current_test_info();
         std::string name = std::string(info->test_suite_name()) + "_" + info->name();
-        std::replace(name.begin(), name.end(), '/', '_');
+        std::ranges::replace(name, '/', '_');
         dir_ = fs::temp_directory_path() / ("jpeg-archiver-tests") / name;
         fs::remove_all(dir_);
         fs::create_directories(dir_);
@@ -108,7 +108,7 @@ TEST_F(CliTest, ExifIsPreserved)
         return m.code == JPEG_APP0 + 1;
     });
     EXPECT_EQ(app1, 1);
-    const auto it = std::find_if(info.markers.begin(), info.markers.end(), [](const Marker &m) {
+    const auto it = std::ranges::find_if(info.markers, [](const Marker &m) {
         return m.code == JPEG_APP0 + 1;
     });
     ASSERT_NE(it, info.markers.end());

@@ -189,7 +189,7 @@ TEST(ProcessLogModelTest, SizeUnits)
     EXPECT_EQ(ProcessLogModel::sizeToString(1536), "1.50 KB");
     EXPECT_EQ(ProcessLogModel::sizeToString(1024 * 1024 - 1), "1.00 MB");
     EXPECT_EQ(ProcessLogModel::sizeToString(1024 * 1024 - 100), "1023.90 KB");
-    EXPECT_EQ(ProcessLogModel::sizeToString(1024 * 1024), "1.00 MB");
+    EXPECT_EQ(ProcessLogModel::sizeToString(std::uintmax_t{1024} * 1024), "1.00 MB");
     EXPECT_EQ(ProcessLogModel::sizeToString(5 * 1024 * 1024 + 512 * 1024), "5.50 MB");
 }
 

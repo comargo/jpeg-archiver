@@ -1,0 +1,45 @@
+# clang-tidy checks for our code (core/, batch/, cli/, gui/, tests/). Run it
+# with scripts/lint.sh tidy; it is checked with clang-tidy 23 (see
+# docs/dev/build.md). third_party/ and the files Qt generates are not checked.
+#
+# Left out on purpose:
+# - bugprone-easily-swappable-parameters: most functions take a few ints.
+# - modernize-avoid-c-arrays: buffers for libjpeg and fread.
+# - modernize-use-designated-initializers: aggregates are filled positionally
+#   on purpose (Error, Result, markers).
+# - modernize-use-nodiscard, modernize-use-trailing-return-type: style only.
+# - modernize-use-std-print: would change how the CLI writes its output.
+# - performance-enum-size: enums are part of the API, their size does not
+#   matter.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  modernize-*,
+  -modernize-avoid-c-arrays,
+  -modernize-use-designated-initializers,
+  -modernize-use-nodiscard,
+  -modernize-use-std-print,
+  -modernize-use-trailing-return-type,
+  performance-*,
+  -performance-enum-size,
+  readability-container-size-empty,
+  readability-delete-null-pointer,
+  readability-duplicate-include,
+  readability-else-after-return,
+  readability-inconsistent-declaration-parameter-name,
+  readability-make-member-function-const,
+  readability-misleading-indentation,
+  readability-redundant-control-flow,
+  readability-redundant-smartptr-get,
+  readability-redundant-string-cstr,
+  readability-simplify-boolean-expr,
+  readability-static-definition-in-anonymous-namespace
+# Our headers only: not the system, Conan or Qt headers, and not the ui_*.h
+# and moc files in the build tree.
+HeaderFilterRegex: '.*/(core|batch|cli|gui|tests)/[^/]*\.h$'
+ExcludeHeaderFilterRegex: '_autogen/'
+WarningsAsErrors: ''
+CheckOptions:
+  # Only signed variables, not literals such as the 8 in `value << 8`.
+  bugprone-signed-bitwise.IgnorePositiveIntegerLiterals: true

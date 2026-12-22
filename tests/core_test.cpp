@@ -22,7 +22,7 @@ namespace {
 
 Bytes bytesOf(std::string_view s)
 {
-    return Bytes(s.begin(), s.end());
+    return {s.begin(), s.end()};
 }
 
 Bytes processedComment()

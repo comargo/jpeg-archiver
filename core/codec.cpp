@@ -52,7 +52,7 @@ struct VectorDestination : jpeg_destination_mgr
     static void init(j_compress_ptr cinfo)
     {
         auto *self = static_cast<VectorDestination *>(cinfo->dest);
-        self->out->resize(64 * 1024);
+        self->out->resize(std::size_t{64} * 1024);
         self->next_output_byte = self->out->data();
         self->free_in_buffer = self->out->size();
     }
@@ -220,7 +220,7 @@ std::vector<unsigned char> encode(const Pixels &pixels, const EncodeSettings &se
                                   * static_cast<std::size_t>(pixels.components);
     while (cinfo.next_scanline < cinfo.image_height) {
         // libjpeg does not write through the row pointers.
-        JSAMPROW row = const_cast<JSAMPROW>(
+        auto row = const_cast<JSAMPROW>(
             pixels.data.data() + std::size_t{cinfo.next_scanline} * rowStride);
         jpeg_write_scanlines(&cinfo, &row, 1);
     }

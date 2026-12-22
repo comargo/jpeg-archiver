@@ -39,24 +39,40 @@ Four GoogleTest suites in `tests/`; all generate their input images with libjpeg
 
 Every fixed bug gets a test.
 
+## Formatting and static analysis
+
+`scripts/lint.sh` checks our code (`core/`, `batch/`, `cli/`, `gui/`, `tests/`); `third_party/` and the files Qt generates (`*_autogen/`) are never checked or changed. It needs `bash`, `git` and `python3`.
+
+- `scripts/lint.sh format` checks and `scripts/lint.sh format-fix` applies the formatting of `.clang-format`: Qt Creator's own configuration with dense argument lists. `third_party/.clang-format` turns formatting off there. Keep a table whose layout carries meaning between `// clang-format off` and `// clang-format on`. The reformatting commit is listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs`); add any later reformatting commit to it as well.
+- `scripts/lint.sh tidy <build dir>` runs clang-tidy with `.clang-tidy` (bugprone, modernize, performance and a set of readability checks; the file says which are left out and why).
+- `scripts/lint.sh clazy <build dir>` runs clazy's level0 and level1 checks, listed in the script, on the translation units that use Qt.
+
+tidy and clazy read `<build dir>/compile_commands.json` (configure with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`) and need a finished build for the generated `ui_*.h`; the script drops GCC-only flags that clang rejects. Any finding fails. Suppress one only where the code is right as it is, with `// NOLINT(<check>): <reason>` or `// clazy:exclude=<check>`.
+
+Versions: clang-format and clang-tidy must be major version 23 (other versions break some lines differently and have other checks); the script reports a different version or a missing tool with exit status 2. On a distribution without version 23, `pip install clang-format==23.1.8 clang-tidy==23.1.8` in a virtualenv works. clazy has no fixed version (1.17 is checked); Ubuntu 24.04's clazy 1.11 is too old for the C++23 build.
+
 ## Checking a change
 
-Run `scripts/check.sh` (from any directory; Linux and macOS only, it expects GCC or Clang). It builds with warnings and sanitizers and runs the tests, then checks a build without the GUI. Both reuse the toolchain from `conan install` (flags only for the project, not the dependencies). These are its commands:
+Run `scripts/check.sh` (from any directory; Linux and macOS only, it expects GCC or Clang). It checks the formatting, builds with warnings and sanitizers, runs the tests, clang-tidy and clazy on that build, then checks a build without the GUI. Both builds reuse the toolchain from `conan install` (flags only for the project, not the dependencies). These are its commands:
 
 ```sh
+scripts/lint.sh format
 conan install . --build=missing -s build_type=Debug
 cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_TOOLCHAIN_FILE=build/Debug/generators/conan_toolchain.cmake \
   -DCMAKE_C_FLAGS="-Wall -Wextra -fsanitize=address,undefined" \
-  -DCMAKE_CXX_FLAGS="-Wall -Wextra -fsanitize=address,undefined"
+  -DCMAKE_CXX_FLAGS="-Wall -Wextra -fsanitize=address,undefined" \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build-asan && ctest --test-dir build-asan --output-on-failure
+scripts/lint.sh tidy build-asan
+scripts/lint.sh clazy build-asan
 
 cmake -S . -B build-nogui -DCMAKE_BUILD_TYPE=Debug -DBUILD_GUI=OFF \
   -DCMAKE_TOOLCHAIN_FILE=build/Debug/generators/conan_toolchain.cmake
 cmake --build build-nogui && ctest --test-dir build-nogui --output-on-failure
 ```
 
-The script differs from these commands in a few ways: it rebuilds `build-asan` from clean (`--clean-first`) so the warning list is complete; UBSan stops at the first error (`halt_on_error=1`); a build without registered tests reports its test stage as `SKIP`, not `PASS`; and it skips the no-GUI build if the top-level `CMakeLists.txt` has no `BUILD_GUI` option. It stops at once with `FAIL conan-install: conan is not on PATH` when `conanfile.py` exists and `conan` is missing, and runs ASan with `detect_leaks=1`. It sets `ASAN_OPTIONS` and `UBSAN_OPTIONS` only when they are not already set, so a caller's own values are kept. It prints one line per stage (`PASS`, `FAIL` or `SKIP`), the failing lines of a failed stage, the compiler warnings with their count and a final `RESULT` line, and exits non-zero if any stage failed. Full logs go to `build-check/<stage>.log`.
+The script differs from these commands in a few ways: it rebuilds `build-asan` from clean (`--clean-first`) so the warning list is complete; UBSan stops at the first error (`halt_on_error=1`); a build without registered tests reports its test stage as `SKIP`, not `PASS`; a missing linter or a clang-format or clang-tidy of another major version gives `SKIP` for its stage (CI runs all three); and it skips the no-GUI build if the top-level `CMakeLists.txt` has no `BUILD_GUI` option. It stops at once with `FAIL conan-install: conan is not on PATH` when `conanfile.py` exists and `conan` is missing, and runs ASan with `detect_leaks=1`. It sets `ASAN_OPTIONS` and `UBSAN_OPTIONS` only when they are not already set, so a caller's own values are kept. It prints one line per stage (`PASS`, `FAIL` or `SKIP`), the failing lines of a failed stage, the compiler warnings with their count and a final `RESULT` line, and exits non-zero if any stage failed. Full logs go to `build-check/<stage>.log`.
 
 The script lists the warnings but does not judge them. `-Wall -Wextra` currently reports 2 warnings, both in `third_party/iqa/` (an unused parameter in `convolve.c`). A change must not add new ones.
 
@@ -64,7 +80,10 @@ The script lists the warnings but does not judge them. `-Wall -Wextra` currently
 
 `.github/workflows/build.yml` runs on push and pull requests to `main` and `dev`, and by hand (`workflow_dispatch`). Actions are pinned to commit SHAs; keep them pinned when updating. Check the workflow with `actionlint`.
 
-Both jobs install Conan with `pipx`, cache `~/.conan2/p` with `actions/cache` (key: OS and the hash of `conanfile.py`), run `conan install` with `build_type=Release` and then build and test through the Conan presets.
+- Format (ubuntu-24.04): `clang-format==23.1.8` from PyPI (pipx), then `scripts/lint.sh format`. No dependencies.
+- Clazy (container `archlinux:base`, not pinned: `pacman -Syu` updates every package anyway): clazy, Qt 6, libjpeg-turbo and GoogleTest from pacman, no Conan; a Debug build with the compilation database, then `scripts/lint.sh clazy build`. Ubuntu 24.04's clazy is too old for C++23.
 
-- Linux (ubuntu-24.04, GCC 13, Ninja): packages from apt, installed with `--no-install-recommends`: `ninja-build`, `qt6-base-dev`, `qt6-qpa-plugins` (the offscreen plugin of `gui_tests`) and `libgl-dev`. On 24.04 `libgl-dev` and `qt6-qpa-plugins` are dependencies of `qt6-base-dev` that the workflow lists explicitly.
+The Linux and Windows jobs install Conan with `pipx`, cache `~/.conan2/p` with `actions/cache` (key: OS and the hash of `conanfile.py`), run `conan install` with `build_type=Release` and then build and test through the Conan presets.
+
+- Linux (ubuntu-24.04, GCC 13, Ninja): packages from apt, installed with `--no-install-recommends`: `ninja-build`, `qt6-base-dev`, `qt6-qpa-plugins` (the offscreen plugin of `gui_tests`) and `libgl-dev`. On 24.04 `libgl-dev` and `qt6-qpa-plugins` are dependencies of `qt6-base-dev` that the workflow lists explicitly. It configures with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` and, after the tests, runs `scripts/lint.sh tidy build/Release` with `clang-tidy==23.1.8` from PyPI.
 - Windows (MSVC, Visual Studio generator): Qt 6.8 from install-qt-action, `-s compiler.cppstd=17` for GoogleTest; presets `conan-default` (configure) and `conan-release` (build, test). Windows cannot be checked locally.

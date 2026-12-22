@@ -17,6 +17,21 @@ concurrency:
 # libjpeg-turbo and GoogleTest come from Conan (conanfile.py); Qt does not
 # (with_qt=False): apt on Linux, install-qt-action on Windows.
 jobs:
+  # clang-format and clang-tidy come from PyPI at the version the
+  # configuration is checked with (scripts/lint.sh); the Ubuntu packages are
+  # older and format some lines differently.
+  format:
+    name: Format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install clang-format
+        run: pipx install clang-format==23.1.8
+
+      - name: Check the formatting
+        run: scripts/lint.sh format
+
   linux:
     name: Linux
     runs-on: ubuntu-24.04
@@ -45,8 +60,9 @@ jobs:
           conan install . --build=missing -s build_type=Release
           -c tools.cmake.cmaketoolchain:generator=Ninja
 
+      # The compilation database is for clang-tidy.
       - name: Configure
-        run: cmake --preset conan-release
+        run: cmake --preset conan-release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
       - name: Build
         run: cmake --build --preset conan-release
@@ -54,6 +70,39 @@ jobs:
       # Runs all four test suites (core, batch, cli and gui).
       - name: Test
         run: ctest --preset conan-release --output-on-failure
+
+      - name: Install clang-tidy
+        run: pipx install clang-tidy==23.1.8
+
+      - name: clang-tidy
+        run: scripts/lint.sh tidy build/Release
+
+  # Ubuntu 24.04 has only clazy 1.11 (LLVM 15), which cannot parse the C++23
+  # build, so clazy runs on Arch Linux with packages from its repositories
+  # (no Conan). The image is not pinned: pacman -Syu updates every package
+  # anyway; scripts/lint.sh lists the clazy checks so that a new clazy does not
+  # add any.
+  clazy:
+    name: Clazy
+    runs-on: ubuntu-24.04
+    container: archlinux:base
+    steps:
+      - name: Install packages
+        run: >-
+          pacman -Syu --noconfirm --needed git python cmake ninja gcc clazy
+          qt6-base libjpeg-turbo gtest
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The build generates the ui_*.h headers that clazy needs.
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: clazy
+        run: scripts/lint.sh clazy build
 
   windows:
     name: Windows

@@ -86,7 +86,7 @@ public:
         }
         if (ec)
             addError(dir, ec);
-        std::sort(subdirs.begin(), subdirs.end());
+        std::ranges::sort(subdirs);
         for (const fs::path &subdir : subdirs)
             walk(subdir, outDir / subdir.filename(), false);
     }
@@ -101,7 +101,7 @@ public:
         while (!deferred_.empty()) {
             std::vector<std::pair<fs::path, fs::path>> links;
             links.swap(deferred_);
-            std::sort(links.begin(), links.end());
+            std::ranges::sort(links);
             for (const auto &[dir, outDir] : links)
                 walk(dir, outDir, false);
         }
@@ -161,9 +161,7 @@ ScanResult scan(const fs::path &input, const fs::path &output) noexcept
         // The output may not exist yet; then nothing inside the input can be it.
         const fs::path outputCanonical = fs::weakly_canonical(output, ec);
         Walker(result, ec ? fs::path() : outputCanonical).walkAll(input, output);
-        std::sort(result.jobs.begin(), result.jobs.end(), [](const Job &a, const Job &b) {
-            return a.input < b.input;
-        });
+        std::ranges::sort(result.jobs, {}, &Job::input);
     } catch (const std::exception &e) { // std::bad_alloc, or a path conversion
         result.jobs.clear();
         result.errors.push_back({{}, e.what()});

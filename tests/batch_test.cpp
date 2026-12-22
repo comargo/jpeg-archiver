@@ -30,7 +30,7 @@ protected:
     {
         const auto *info = ::testing::UnitTest::GetInstance()->current_test_info();
         std::string name = std::string(info->test_suite_name()) + "_" + info->name();
-        std::replace(name.begin(), name.end(), '/', '_');
+        std::ranges::replace(name, '/', '_');
         dir_ = fs::temp_directory_path() / "jpeg-archiver-tests" / name;
         resetPermissions();
         fs::remove_all(dir_);
@@ -83,7 +83,7 @@ protected:
         std::vector<std::string> names;
         for (const auto &e : fs::directory_iterator(dir))
             names.push_back(e.path().filename().string());
-        std::sort(names.begin(), names.end());
+        std::ranges::sort(names);
         return names;
     }
 
@@ -93,6 +93,7 @@ protected:
 std::vector<std::string> relativeInputs(const batch::ScanResult &r, const fs::path &root)
 {
     std::vector<std::string> out;
+    out.reserve(r.jobs.size());
     for (const batch::Job &j : r.jobs)
         out.push_back(j.input.lexically_relative(root).generic_string());
     return out;

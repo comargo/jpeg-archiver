@@ -23,9 +23,9 @@
 
 namespace batch = jpeg_archiver::batch;
 
-static const QString LAST_OPEN_DIRECTORY(QStringLiteral("LastOpenDirectory"));
-static const QString LAST_SAVE_DIRECTORY(QStringLiteral("LastSaveDirectory"));
-static const QString OVERWRITE(QStringLiteral("Overwrite"));
+static constexpr QLatin1StringView LAST_OPEN_DIRECTORY("LastOpenDirectory");
+static constexpr QLatin1StringView LAST_SAVE_DIRECTORY("LastSaveDirectory");
+static constexpr QLatin1StringView OVERWRITE("Overwrite");
 
 MainDialog::MainDialog(QWidget *parent)
     : QDialog(parent)
@@ -178,9 +178,8 @@ void MainDialog::enableControls(bool enable)
     widgets.append(getWidgetsFromLayoutItem(ui->formLayout));
     widgets.append(ui->buttonBox->button(QDialogButtonBox::Ok));
 
-    std::for_each(
-        widgets.begin(), widgets.end(),
-        std::bind(&QWidget::setEnabled, std::placeholders::_1, enable));
+    for (QWidget *widget : std::as_const(widgets))
+        widget->setEnabled(enable);
     ui->progressBar->setDisabled(enable);
 }
 
@@ -211,7 +210,7 @@ void MainDialog::onDirBrowse(QLineEdit *lineEdit, const QString &caption, QStrin
     if (selectedDir.isNull())
         return;
     lineEdit->setText(QDir::toNativeSeparators(selectedDir));
-    *pDir = selectedDir;
+    *pDir = std::move(selectedDir);
 }
 
 void MainDialog::processFiles()

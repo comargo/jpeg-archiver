@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the checks of "Checking a change" in docs/dev/build.md with quiet output:
 # one line per stage, the failing lines of a failed stage, and the compiler
-# warnings of the -Wall -Wextra build. Full logs go to build-check/<stage>.log.
+# warnings of the -Wall -Wextra build. Also checks the formatting and runs
+# clang-tidy and clazy (scripts/lint.sh). Full logs go to build-check/<stage>.log.
 # Exit status: 0 if every stage passed, 1 otherwise.
 set -uo pipefail
 
@@ -49,6 +50,24 @@ run() {
 
 skip() { echo "SKIP $1: $2"; }
 
+# run_lint <stage> <scripts/lint.sh arguments...>: exit status 2 (the tool is
+# missing or has the wrong version) is SKIP; a failure prints the findings.
+run_lint() {
+    local stage=$1; shift
+    local log=$logdir/$stage.log rc
+    "$root/scripts/lint.sh" "$@" >"$log" 2>&1
+    rc=$?
+    case $rc in
+    0) echo "PASS $stage" ;;
+    2) skip "$stage" "$(head -n 1 "$log")" ;;
+    *)
+        echo "FAIL $stage (log: $log)"
+        head -n 40 "$log" | sed 's/^/    /'
+        status=1
+        ;;
+    esac
+}
+
 finish() {
     if [[ $status -eq 0 ]]; then echo "RESULT PASS"; else echo "RESULT FAIL"; fi
     exit $status
@@ -67,6 +86,9 @@ run_tests() {
     [[ -n $line ]] && echo "     $line"
 }
 
+# 0. Formatting: needs no build.
+run_lint format format
+
 toolchain=()
 if [[ -f conanfile.py ]]; then
     if ! command -v conan >/dev/null 2>&1; then
@@ -83,11 +105,12 @@ fi
 
 # 1. Warnings and sanitizers. --clean-first rebuilds every file, so the
 #    warning list is complete, not only the files changed since the last run.
+#    The compilation database is for clang-tidy and clazy.
 flags="-Wall -Wextra -fsanitize=address,undefined"
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1}
 export UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1}
 if run configure-asan cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug "${toolchain[@]}" \
-        -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags"; then
+        -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON; then
     build_ok=0
     run build-asan cmake --build build-asan --clean-first || build_ok=1
     warnings=$(grep -E ': warning: ' "$logdir/build-asan.log" | sed "s|^$root/||" | sort -u)
@@ -96,12 +119,19 @@ if run configure-asan cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug "${toolc
     [[ -n $warnings ]] && printf '%s\n' "$warnings" | sed 's/^/    /'
     if [[ $build_ok -eq 0 ]]; then
         run_tests test-asan build-asan
+        # Static analysis needs the build: the ui_*.h headers are generated.
+        run_lint tidy tidy build-asan
+        run_lint clazy clazy build-asan
     else
         skip test-asan "build failed"
+        skip tidy "build failed"
+        skip clazy "build failed"
     fi
 else
     skip build-asan "configure failed"
     skip test-asan "configure failed"
+    skip tidy "configure failed"
+    skip clazy "configure failed"
 fi
 
 # 2. Build without the GUI, if the project has the option.

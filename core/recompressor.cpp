@@ -65,7 +65,7 @@ Result run(std::span<const unsigned char> jpeg, const Options &options)
 {
     SourceImage source;
     source.info = readHeader(jpeg);
-    if (std::any_of(source.info.markers.begin(), source.info.markers.end(), isProcessedComment))
+    if (std::ranges::any_of(source.info.markers, isProcessedComment))
         return outcome(Outcome::AlreadyProcessed);
     if (!isSupported(source.info))
         return outcome(Outcome::Unsupported);
@@ -133,7 +133,7 @@ Error makeError(ErrorCode code, const char *message) noexcept
     Error error{code, {}};
     try {
         error.message = message;
-    } catch (...) {
+    } catch (...) { // NOLINT(bugprone-empty-catch): the message is dropped, see above
     }
     return error;
 }

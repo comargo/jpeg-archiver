@@ -4,6 +4,7 @@
 #include <QIcon>
 
 #include <algorithm>
+#include <utility>
 
 namespace batch = jpeg_archiver::batch;
 
@@ -54,7 +55,7 @@ int ProcessLogModel::columnCount(const QModelIndex &parent) const
 QVariant ProcessLogModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid() || index.row() >= m_reports.size())
-        return QVariant();
+        return {};
 
     const batch::FileReport &r = m_reports.at(index.row());
     if (Qt::DisplayRole == role) {
@@ -100,7 +101,7 @@ QVariant ProcessLogModel::data(const QModelIndex &index, int role) const
         if (Qt::ToolTipRole == role && !r.message.empty())
             return messageToQString(r.message);
     }
-    return QVariant();
+    return {};
 }
 
 void ProcessLogModel::append(const batch::FileReport &report)
@@ -111,7 +112,7 @@ void ProcessLogModel::append(const batch::FileReport &report)
 void ProcessLogModel::insertOrdered(int key, const batch::FileReport &report)
 {
     const auto row = static_cast<int>(
-        std::upper_bound(m_keys.cbegin(), m_keys.cend(), key) - m_keys.cbegin());
+        std::ranges::upper_bound(std::as_const(m_keys), key) - m_keys.cbegin());
     beginInsertRows(QModelIndex(), row, row);
     m_reports.insert(row, report);
     m_keys.insert(row, key);

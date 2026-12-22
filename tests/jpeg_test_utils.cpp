@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <numbers>
 #include <regex>
 #include <stdexcept>
 
@@ -130,7 +131,7 @@ Image makeImage(Pattern pattern, int width, int height, std::uint32_t seed)
     img.height = height;
     img.rgb.resize(static_cast<size_t>(width) * height * 3);
     Lcg rng{seed};
-    const double pi = 3.14159265358979323846;
+    const double pi = std::numbers::pi;
 
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
@@ -313,7 +314,7 @@ Bytes readFile(const std::filesystem::path &path)
     std::ifstream f(path, std::ios::binary);
     if (!f)
         throw std::runtime_error("cannot open " + path.string());
-    return Bytes(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }
 
 void writeFile(const std::filesystem::path &path, const Bytes &data)
@@ -347,6 +348,7 @@ RunResult runCli(
 #endif
 
     RunResult result;
+    // NOLINTNEXTLINE(bugprone-command-processor): runs the CLI under test
     const int status = std::system(cmd.c_str());
 #ifdef _WIN32
     result.exitCode = status;
