@@ -10,12 +10,13 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# libjpeg is looked up once here so that every subdirectory (library, tests)
+# libjpeg is looked up once here so that every subdirectory (core, tests)
 # sees the same JPEG::JPEG target. With Conan it comes from libjpeg-turbo's
 # CMakeDeps files, otherwise from the system.
 find_package(JPEG REQUIRED)
 
-add_subdirectory(jpeg-recompress)
+add_subdirectory(third_party/iqa)
+add_subdirectory(core)
 add_subdirectory(jpeg-archiver-cli)
 if(BUILD_GUI)
     add_subdirectory(jpeg-archiver-gui)

@@ -25,7 +25,7 @@ body:
       options:
         - GUI (jpeg-archiver)
         - CLI (jpeg-archiver-cli)
-        - Library (jpeg-recompress)
+        - Library (core)
         - Build
     validations:
       required: true

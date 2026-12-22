@@ -2,6 +2,8 @@
 #include "processlogmodel.h"
 #include "ui_maindialog.h"
 
+#include <recompressor.h>
+
 #include <QFileDialog>
 #include <QSettings>
 #include <QStandardPaths>
@@ -11,6 +13,8 @@
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentMap>
 
+#include <span>
+
 static const QString LAST_OPEN_DIRECTORY(QStringLiteral("LastOpenDirectory"));
 static const QString LAST_SAVE_DIRECTORY(QStringLiteral("LastSaveDirectory"));
 
@@ -19,10 +23,10 @@ MainDialog::MainDialog(QWidget *parent) :
     ui(new Ui::MainDialog)
 {
     ui->setupUi(this);
-    ui->qualityComboBox->addItem(tr("Low"), QVariant::fromValue(JR_QUALITY_LOW));
-    ui->qualityComboBox->addItem(tr("Medium"), QVariant::fromValue(JR_QUALITY_MEDIUM));
-    ui->qualityComboBox->addItem(tr("High"), QVariant::fromValue(JR_QUALITY_HIGH));
-    ui->qualityComboBox->addItem(tr("Very high"), QVariant::fromValue(JR_QUALITY_VERYHIGH));
+    ui->qualityComboBox->addItem(tr("Low"), QVariant::fromValue(Config::Quality::Low));
+    ui->qualityComboBox->addItem(tr("Medium"), QVariant::fromValue(Config::Quality::Medium));
+    ui->qualityComboBox->addItem(tr("High"), QVariant::fromValue(Config::Quality::High));
+    ui->qualityComboBox->addItem(tr("Very high"), QVariant::fromValue(Config::Quality::VeryHigh));
 
     ui->progressBar->setValue(0);
     ui->progressBar->setMaximum(1);
@@ -90,7 +94,7 @@ void MainDialog::fromConfig()
 
 void MainDialog::toConfig()
 {
-    m_config.setQuality(ui->qualityComboBox->currentData().value<jpeg_recompress_quality_t>());
+    m_config.setQuality(ui->qualityComboBox->currentData().value<Config::Quality>());
     m_config.setStrip(ui->stripMetadataCheckBox->checkState() == Qt::CheckState::Checked);
 }
 
@@ -174,15 +178,35 @@ bool MainDialog::processFile(const QString &inPath, const QString &outPath,
         return false;
     }
     QByteArray inputBuffer = inputJpeg.readAll();
-    unsigned char *output_buf = nullptr;
-    size_t output_buf_size = 0;
-    quality = jpeg_recompress((unsigned char *)inputBuffer.data(),
-                              static_cast<size_t>(inputBuffer.size()), m_config,
-                              &output_buf, &output_buf_size);
-    if (output_buf_size == 0) {
-        errorString = tr("File already processed");
+    const std::span<const unsigned char> input(reinterpret_cast<const unsigned char *>(inputBuffer.constData()),
+                                               static_cast<size_t>(inputBuffer.size()));
+    const auto result = jpeg_archiver::core::recompress(input, m_config.options());
+    if (!result) {
+        errorString = QString::fromStdString(result.error().message);
         return false;
     }
+    // Every outcome but Recompressed keeps the input: copy it, or report why not.
+    QByteArray outputBuffer = inputBuffer;
+    quality = 0;
+    switch (result->outcome) {
+    case jpeg_archiver::core::Outcome::Recompressed:
+        quality = result->quality;
+        outputBuffer = QByteArray(reinterpret_cast<const char *>(result->data.data()),
+                                  static_cast<qsizetype>(result->data.size()));
+        break;
+    case jpeg_archiver::core::Outcome::AlreadyProcessed:
+        errorString = tr("File already processed");
+        break;
+    case jpeg_archiver::core::Outcome::NoGain:
+        errorString = tr("Recompression would not make the file smaller");
+        break;
+    case jpeg_archiver::core::Outcome::Unsupported:
+        errorString = tr("Unsupported image");
+        break;
+    }
+    if (result->outcome != jpeg_archiver::core::Outcome::Recompressed && !m_config.copy())
+        return false;
+    errorString.clear();
     if (!QFileInfo(outPath).dir().exists()) {
         QFileInfo(outPath).dir().mkpath(".");
     }
@@ -191,11 +215,9 @@ bool MainDialog::processFile(const QString &inPath, const QString &outPath,
         errorString = outputJpeg.errorString();
         return false;
     }
-    outputJpeg.write(reinterpret_cast<const char *>(output_buf),
-                     static_cast<qint64>(output_buf_size));
-    inSize = inputBuffer.size();
-    outSize = static_cast<int>(output_buf_size);
-    ::free(output_buf);
+    outputJpeg.write(outputBuffer);
+    inSize = static_cast<int>(inputBuffer.size());
+    outSize = static_cast<int>(outputBuffer.size());
 
     return true;
     } catch (const std::exception &ex) {

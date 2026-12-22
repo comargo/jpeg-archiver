@@ -2,100 +2,94 @@
 
 Config::Config()
 {
-    m_quality = JR_QUALITY_MEDIUM;
-    jr_default_config(&m_config);
+    m_options.target = jpeg_archiver::core::defaultTarget(m_quality, m_options.method);
 }
 
-Config::operator jpeg_recompress_config_t() const
+const jpeg_archiver::core::Options &Config::options() const
 {
-    return m_config;
+    return m_options;
 }
 
-Config::operator const jpeg_recompress_config_t *() const
-{
-    return &m_config;
-}
-
-jpeg_recompress_quality_t Config::quality() const
+Config::Quality Config::quality() const
 {
     return m_quality;
 }
 
-void Config::setQuality(jpeg_recompress_quality_t quality)
+void Config::setQuality(Quality quality)
 {
     m_quality = quality;
-    m_config.target = jr_get_default_target(m_quality, m_config.method);
+    m_options.target = jpeg_archiver::core::defaultTarget(m_quality, m_options.method);
 }
 
-image_compare_method_t Config::method() const
+Config::Method Config::method() const
 {
-    return m_config.method;
+    return m_options.method;
 }
 
-void Config::setMethod(image_compare_method_t method)
+void Config::setMethod(Method method)
 {
-    m_config.method = method;
-    m_config.target = jr_get_default_target(m_quality, m_config.method);
+    m_options.method = method;
+    m_options.target = jpeg_archiver::core::defaultTarget(m_quality, m_options.method);
 }
 
 bool Config::strip() const
 {
-    return m_config.strip;
+    return m_options.strip;
 }
 
 void Config::setStrip(bool strip)
 {
-    m_config.strip = strip;
+    m_options.strip = strip;
 }
 
 int Config::jpegMin() const
 {
-    return static_cast<int>(m_config.quality_min);
+    return m_options.qualityMin;
 }
 
 void Config::setJpegMin(int jpegMin)
 {
-    m_config.quality_min = static_cast<uint>(jpegMin);
+    m_options.qualityMin = jpegMin;
 }
 
 int Config::jpegMax() const
 {
-    return static_cast<int>(m_config.quality_max);
+    return m_options.qualityMax;
 }
 
 void Config::setJpegMax(int jpegMax)
 {
-    m_config.quality_max = static_cast<uint>(jpegMax);
+    m_options.qualityMax = jpegMax;
 }
 
 int Config::attempts() const
 {
-    return static_cast<int>(m_config.attempts);
+    return m_options.attempts;
 }
 
 void Config::setAttempts(int attempts)
 {
-    m_config.attempts = static_cast<uint>(attempts);
+    m_options.attempts = attempts;
 }
 
 bool Config::progressive() const
 {
-    return !m_config.no_progressive;
+    return m_options.progressive;
 }
 
 void Config::setProgressive(bool progressive)
 {
-    m_config.no_progressive = !progressive;
+    m_options.progressive = progressive;
 }
 
 bool Config::copy() const
 {
-    return m_config.copy;
+    return m_copy;
 }
 
 void Config::setCopy(bool copy)
 {
-    m_config.copy = copy;
+    m_copy = copy;
 }
 
 bool Config::overwrite() const

@@ -9,5 +9,6 @@
 ## Checklist
 
 - [ ] The target branch is right: `dev` for normal work, `main` only for releases and hotfixes
-- [ ] If `jpeg_recompress()` changed, its return contract still holds (quality, `0` for an already processed file, size 0 for a skip)
-- [ ] Every new allocation is freed on all paths, including the paths taken when libjpeg throws
+- [ ] If `core::recompress()` changed, its contract still holds: no exception escapes, `quality` and `data` only for `Recompressed` (and smaller than the input), errors as `core::Error`
+- [ ] The chosen quality for the golden images in `tests/cli_test.cpp` is unchanged, unless the change is meant to move it
+- [ ] Every fixed bug has a test

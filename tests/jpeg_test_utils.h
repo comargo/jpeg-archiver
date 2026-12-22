@@ -38,10 +38,34 @@ struct Marker {
 // extra markers right after the start of the image.
 Bytes encodeJpeg(const Image& image, int quality, const std::vector<Marker>& markers = {});
 
+enum class ColorSpace {
+    Rgb,   // RGB input, stored as YCbCr
+    Gray,  // one channel: the R plane of the image
+    Cmyk,  // four channels, C = 255 - R, M = 255 - G, Y = 255 - B, K = 0
+};
+
+struct EncodeOptions {
+    int quality = 90;
+    ColorSpace colorSpace = ColorSpace::Rgb;
+    std::vector<Marker> markers;  // written after the JFIF/Adobe headers
+    int densityUnit = 0;          // JFIF density: 0 = aspect ratio, 1 = dpi, 2 = dpcm
+    int xDensity = 1;
+    int yDensity = 1;
+    bool adobeMarker = false;     // force an Adobe APP14 marker
+    bool progressive = false;
+};
+
+Bytes encodeJpeg(const Image& image, const EncodeOptions& options);
+
 struct JpegInfo {
     int width = 0;
     int height = 0;
-    int components = 0;
+    int components = 0;  // output components with libjpeg's default colour space
+    int jpegColorSpace = 0;  // J_COLOR_SPACE of the stored data
+    int densityUnit = 0;
+    int xDensity = 0;
+    int yDensity = 0;
+    bool progressive = false;
     std::vector<Marker> markers;  // all APPn and COM markers, in file order
 };
 

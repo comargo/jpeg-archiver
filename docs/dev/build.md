@@ -1,6 +1,6 @@
 # Build and verification
 
-CMake ≥ 3.23, out-of-source (`.gitignore` ignores any `*build*/` directory and the `CMakeUserPresets.json` that Conan writes). C++23 is required for every C++ target (`CMAKE_CXX_STANDARD 23`, no extensions); the C sources (`iqa/`, the CLI) stay C. Dependencies come from Conan 2 (`conanfile.py`, generators `CMakeDeps` and `CMakeToolchain`); CMake finds them with plain `find_package`. Always configure from the top-level directory:
+CMake ≥ 3.23, out-of-source (`.gitignore` ignores any `*build*/` directory and the `CMakeUserPresets.json` that Conan writes). C++23 is required for every C++ target (`CMAKE_CXX_STANDARD 23`, no extensions); the vendored `third_party/iqa/` stays C. Dependencies come from Conan 2 (`conanfile.py`, generators `CMakeDeps` and `CMakeToolchain`); CMake finds them with plain `find_package`. Always configure from the top-level directory:
 
 ```sh
 conan install . --build=missing -s build_type=Debug
@@ -20,18 +20,22 @@ Options (CMake option / Conan option, both `ON` / `True` by default):
 
 The Conan options reach CMake as cache variables in the preset. The toolchain does not set the C++ standard (`tc.blocks.remove("cppstd")`), so the profile's `compiler.cppstd` only affects how dependencies are built; GoogleTest needs at least 17 (MSVC's detected profile has 14: pass `-s compiler.cppstd=17`).
 
-libjpeg is looked up once, in the top-level `CMakeLists.txt` (`find_package(JPEG)`, target `JPEG::JPEG`, which Conan's libjpeg-turbo package provides), so the library and the tests share one target. Do not configure a subdirectory on its own. Without Conan, the same `find_package` calls find system packages (`cmake -S . -B build`).
+libjpeg is looked up once, in the top-level `CMakeLists.txt` (`find_package(JPEG)`, target `JPEG::JPEG`, which Conan's libjpeg-turbo package provides), so the core and the tests share one target. Do not configure a subdirectory on its own. Without Conan, the same `find_package` calls find system packages (`cmake -S . -B build`).
 
 ## Dependencies
 
 - **libjpeg-turbo** (`libjpeg-turbo/3.2.2`, static): always. The quality reference values in the tests depend on the libjpeg encoder; when the version changes and a test's quality moves, find out why instead of updating the reference.
 - **GoogleTest** (`gtest/1.18.0`): only with tests.
 - **Qt 6** (Widgets, Concurrent): only with the GUI; from the system (Windows: the official installer or install-qt-action) unless `with_qt`.
-- On Windows the CLI also links the bundled `jpeg-archiver-cli/getopt` shim.
 
 ## Tests
 
-`tests/` runs `jpeg-archiver-cli` as a separate process (black box) and uses libjpeg only to generate input images and inspect the output; no binary images are committed. The tests cover recompression of an ordinary RGB image, a byte-identical copy on the second pass (the "processed" marker), EXIF preservation and the quality chosen for a fixed set of images.
+Two GoogleTest suites in `tests/`; both generate their input images with libjpeg (`jpeg_test_utils`), so no binary images are committed:
+
+- `cli_tests` runs `jpeg-archiver-cli` as a separate process (black box): recompression of an ordinary RGB image, a byte-identical copy on the second pass (the "processed" marker), EXIF preservation, `ERR` and exit code 1 on corrupt input, `COPY` for CMYK and for a file that would not shrink, and the quality chosen for a fixed set of images.
+- `core_tests` calls the core API: the outcomes and errors of `recompress()`, grayscale, metadata (JFIF density, Adobe, ICC, strip) and the EXIF helpers.
+
+Every fixed bug gets a test.
 
 ## Checking a change
 
@@ -50,7 +54,7 @@ cmake -S . -B build-nogui -DCMAKE_BUILD_TYPE=Debug -DBUILD_GUI=OFF \
 cmake --build build-nogui && ctest --test-dir build-nogui --output-on-failure
 ```
 
-`-Wall -Wextra` currently reports 16 warnings in `jpeg-recompress/` and `iqa/` (unused parameters, a missing field initializer, an unused variable). A change must not add new ones.
+`-Wall -Wextra` currently reports 2 warnings, both in `third_party/iqa/` (an unused parameter in `convolve.c`). A change must not add new ones.
 
 ## CI
 
