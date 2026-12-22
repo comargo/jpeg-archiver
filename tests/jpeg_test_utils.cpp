@@ -337,19 +337,27 @@ RunResult runCli(
     const std::filesystem::path &workDir, const std::string &attemptsArg)
 {
     const std::filesystem::path errPath = workDir / "stderr.txt";
-    auto quote = [](const std::string &s) { return "\"" + s + "\""; };
-    std::string cmd = quote(JPEG_ARCHIVER_CLI) + " " + quote(in.string()) + " "
-                      + quote(out.string());
+    // The command is built from native path strings (UTF-16 on Windows, run
+    // with _wsystem) so that names outside the ANSI code page reach the CLI.
+    using String = std::filesystem::path::string_type;
+    const String q(1, '"');
+    auto quote = [&q](const std::filesystem::path &p) { return q + p.native() + q; };
+    const String space(1, ' ');
+    String cmd = quote(JPEG_ARCHIVER_CLI) + space + quote(in) + space + quote(out);
     if (!attemptsArg.empty())
-        cmd += " " + quote(attemptsArg);
-    cmd += " 2> " + quote(errPath.string());
+        cmd += space + quote(attemptsArg);
+    cmd += std::filesystem::path(" 2> ").native() + quote(errPath);
 #ifdef _WIN32
-    cmd = "\"" + cmd + "\""; // cmd.exe strips the outer quotes
+    cmd = q + cmd + q; // cmd.exe strips the outer quotes
 #endif
 
     RunResult result;
+#ifdef _WIN32
+    const int status = _wsystem(cmd.c_str());
+#else
     // NOLINTNEXTLINE(bugprone-command-processor): runs the CLI under test
     const int status = std::system(cmd.c_str());
+#endif
 #ifdef _WIN32
     result.exitCode = status;
 #else

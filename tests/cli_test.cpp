@@ -250,6 +250,46 @@ TEST_F(CliTest, DirectoryIsProcessedRecursively)
     EXPECT_TRUE(fs::exists(dir_ / "out2" / "sub" / "c.jpg"));
 }
 
+// Issue #11: on Windows the paths came from the narrow argv, so a name
+// outside the ANSI code page (Cyrillic and CJK together are outside every one)
+// was lost before the scan. The names are escapes, not source text, so they
+// do not depend on the compiler's source encoding. Status lines print paths
+// in UTF-8 on every platform.
+TEST_F(CliTest, NonAsciiPaths)
+{
+    auto utf8 = [](const fs::path &p) {
+        const std::u8string s = p.u8string();
+        return std::string(s.begin(), s.end());
+    };
+    // "тест 文字", "фото 写真.jpg", "выход 出力", "нет 无.jpg"
+    const fs::path in = dir_ / fs::path(u"\u0442\u0435\u0441\u0442 \u6587\u5b57");
+    const fs::path name(u"\u0444\u043e\u0442\u043e \u5199\u771f.jpg");
+    const fs::path out = dir_ / fs::path(u"\u0432\u044b\u0445\u043e\u0434 \u51fa\u529b");
+    writeFile(dir_ / "plain.jpg", encodeJpeg(makeImage(Pattern::Shapes, 320, 240, 3), 98));
+    fs::create_directories(in);
+    fs::copy_file(dir_ / "plain.jpg", in / name);
+
+    // A directory.
+    const RunResult dirRun = runCli(in, out, dir_);
+    ASSERT_EQ(dirRun.exitCode, 0) << dirRun.stderrText;
+    EXPECT_NE(dirRun.stderrText.find("DONE " + utf8(in / name) + ","), std::string::npos)
+        << dirRun.stderrText;
+    EXPECT_NO_THROW(inspectJpeg(readFile(out / name)));
+
+    // A single file into a new non-ASCII name.
+    const fs::path single = out / fs::path(u"\u5355 \u043e\u0434\u0438\u043d.jpg");
+    const RunResult fileRun = runCli(in / name, single, dir_);
+    ASSERT_EQ(fileRun.exitCode, 0) << fileRun.stderrText;
+    EXPECT_NO_THROW(inspectJpeg(readFile(single)));
+
+    // A missing input is reported under its own name.
+    const fs::path missing = in / fs::path(u"\u043d\u0435\u0442 \u65e0.jpg");
+    const RunResult missingRun = runCli(missing, dir_ / "x.jpg", dir_);
+    EXPECT_EQ(missingRun.exitCode, 1) << missingRun.stderrText;
+    EXPECT_EQ(missingRun.stderrText.rfind("ERR  " + utf8(missing) + " ", 0), 0u)
+        << missingRun.stderrText;
+}
+
 // Old: atoi() took the numeric prefix, so "2x" meant 2 attempts.
 TEST_F(CliTest, InvalidAttemptsKeepTheDefault)
 {
