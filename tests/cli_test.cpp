@@ -4,11 +4,17 @@
 #include "jpeg_test_utils.h"
 
 #include <gtest/gtest.h>
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 #include <jpeglib.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 
@@ -357,5 +363,40 @@ const QualityCase kQualityCases[] = {
 INSTANTIATE_TEST_SUITE_P(
     Golden, CliQualityTest, ::testing::ValuesIn(kQualityCases),
     [](const ::testing::TestParamInfo<QualityCase> &info) { return std::string(info.param.name); });
+
+// --version prints "jpeg-archiver-cli <project version>" to stdout and exits 0.
+TEST_F(CliTest, VersionPrintsProjectVersion)
+{
+    const fs::path outPath = dir_ / "stdout.txt";
+    std::string cmd = std::string("\"") + JPEG_ARCHIVER_CLI + "\" --version > \"" + outPath.string()
+                      + "\"";
+#ifdef _WIN32
+    cmd = "\"" + cmd + "\""; // cmd.exe strips the outer quotes
+#endif
+    // NOLINTNEXTLINE(bugprone-command-processor): runs the CLI under test
+    const int status = std::system(cmd.c_str());
+    ASSERT_EQ(status, 0);
+
+    std::ifstream in(outPath, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::erase(text, '\r'); // the Windows CRT writes stdout in text mode
+    EXPECT_EQ(text, std::string("jpeg-archiver-cli ") + JPEG_ARCHIVER_EXPECTED_VERSION + "\n");
+}
+
+// A failed write of the version (a full disk) is an error.
+TEST_F(CliTest, VersionWriteFailureExitsNonZero)
+{
+#ifdef _WIN32
+    GTEST_SKIP() << "no /dev/full on Windows";
+#else
+    if (!fs::exists("/dev/full"))
+        GTEST_SKIP() << "no /dev/full";
+    const std::string cmd = std::string("\"") + JPEG_ARCHIVER_CLI + "\" --version > /dev/full";
+    // NOLINTNEXTLINE(bugprone-command-processor): runs the CLI under test
+    const int status = std::system(cmd.c_str());
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_NE(WEXITSTATUS(status), 0);
+#endif
+}
 
 } // namespace

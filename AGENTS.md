@@ -12,6 +12,7 @@ CMake targets, configured from the top-level `CMakeLists.txt`:
 - `batch/`: the file layer `jpeg-archiver-batch` (C++23, `std::filesystem`, no Qt): `scan()` builds input → output jobs from a file or a directory tree, `processFile()` reads, recompresses and writes one file.
 - `cli/`: the executable `jpeg-archiver-cli`, a one-file C++23 driver on top of `batch/`.
 - `gui/`: a Qt 6 / C++23 dialog on top of `batch/`, as the static library `jpeg-archiver-gui-lib` plus the executable `jpeg-archiver`.
+- `packaging/`: the application icon (SVG, generated PNGs and `.ico`) and the Linux `.desktop` file; install rules are in `cli/CMakeLists.txt`, `gui/CMakeLists.txt` and `cmake/InstallExtras.cmake`; see "Installing" in `docs/dev/build.md`.
 - `third_party/iqa/`: the vendored image-quality library (C), used by `core/` for SSIM and MS-SSIM. Do not change its code.
 - `tests/`: GoogleTest suites `core_tests` (the core API), `batch_tests` (the batch layer), `cli_tests` (the CLI as a black box) and `gui_tests` (the GUI, with `BUILD_GUI`).
 

@@ -7,5 +7,12 @@
         <file>icons/cross-circle.png</file>
         <file>icons/exclamation-circle.png</file>
         <file>icons/tick-circle.png</file>
+        <file alias="app-icons/16.png">../packaging/icons/16x16/jpeg-archiver.png</file>
+        <file alias="app-icons/24.png">../packaging/icons/24x24/jpeg-archiver.png</file>
+        <file alias="app-icons/32.png">../packaging/icons/32x32/jpeg-archiver.png</file>
+        <file alias="app-icons/48.png">../packaging/icons/48x48/jpeg-archiver.png</file>
+        <file alias="app-icons/64.png">../packaging/icons/64x64/jpeg-archiver.png</file>
+        <file alias="app-icons/128.png">../packaging/icons/128x128/jpeg-archiver.png</file>
+        <file alias="app-icons/256.png">../packaging/icons/256x256/jpeg-archiver.png</file>
     </qresource>
 </RCC>

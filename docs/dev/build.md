@@ -32,12 +32,32 @@ libjpeg is looked up once, in the top-level `CMakeLists.txt` (`find_package(JPEG
 
 Four GoogleTest suites in `tests/`; all generate their input images with libjpeg (`jpeg_test_utils`), so no binary images are committed:
 
-- `cli_tests` runs `jpeg-archiver-cli` as a separate process (black box): recompression of an ordinary RGB image, a byte-identical copy on the second pass (the "processed" marker), EXIF preservation, `ERR` and exit code 1 on corrupt or missing input and on a failed write, `COPY` for CMYK and for a file that would not shrink, missing output directories created, an existing output replaced, a file into an existing directory, directories processed recursively, Cyrillic and CJK file and directory names (input, output and the `ERR` line), an invalid `[attempts]` keeping the default, and the quality chosen for a fixed set of images.
+- `cli_tests` runs `jpeg-archiver-cli` as a separate process (black box): `--version` printing the project version (passed in by CMake) and failing with a non-zero exit code when stdout cannot be written (`/dev/full`, skipped where it does not exist), recompression of an ordinary RGB image, a byte-identical copy on the second pass (the "processed" marker), EXIF preservation, `ERR` and exit code 1 on corrupt or missing input and on a failed write, `COPY` for CMYK and for a file that would not shrink, missing output directories created, an existing output replaced, a file into an existing directory, directories processed recursively, Cyrillic and CJK file and directory names (input, output and the `ERR` line), an invalid `[attempts]` keeping the default, and the quality chosen for a fixed set of images.
 - `batch_tests` calls the batch layer: the scanner (letter case, symlink loops, output inside the input, unreadable directories, a non-regular input, a stop requested before or during the walk) and `processFile()` (copies, corrupt or missing input, overwrite and permissions kept, in place, long output names, a failed rename or write keeps the existing output, an output parent that is a file). Tests that need symlinks or read-only directories skip themselves where the platform or root does not allow them.
 - `gui_tests` (only with `BUILD_GUI`) runs the dialog and the log model on Qt's offscreen platform (`QT_QPA_PLATFORM=offscreen`, set by ctest and by its `main`), driving the dialog through its widgets: a single file, a directory, Cyrillic and non-UTF-8 file names, empty or missing paths, surrounding spaces trimmed, in place without overwrite, an existing output kept without overwrite, the overwrite choice persisted, a failed file logged while the others go on, rows in scan order, scan errors (an unreadable subdirectory) logged as `ERR` rows first while the jobs still run, a refused attempt clearing the log, the scan and the files run on the application's worker pool, not Qt's global one, the scan off the main thread (Start returns in the scanning state with the controls disabled, and the run then goes on), closing during the scan (closes at once without asking; the scan's result, files or refusal, is ignored, also by a later run; and when the dialog is destroyed; the scan is told to stop), closing during the processing (also declined, when the run finishes while the confirmation is open, and when the dialog is destroyed), Stop during the processing and during the scan (asks, the dialog stays open, the scan is told to stop, no new files start, the running ones finish with their rows, the controls come back, a new run works; also declined, when the run finishes while asking, while the close confirmation is open, and closing after Stop), the size units and message encoding of the log.
 - `core_tests` calls the core API: the outcomes and errors of `recompress()`, grayscale, metadata (JFIF density, Adobe, ICC, strip) and the EXIF helpers.
 
 Every fixed bug gets a test.
+
+## Installing
+
+`cmake --install build/Debug --prefix <dir>` installs with `GNUInstallDirs` (try it with a temporary prefix); with a multi-config generator (MSVC) pass the configuration: `cmake --install build --config Release --prefix <dir>`. The rules are in `cli/CMakeLists.txt`, `gui/CMakeLists.txt` and `cmake/InstallExtras.cmake`. The version comes from `project(jpeg-archiver VERSION ...)` in the top-level `CMakeLists.txt`, the only place it is written; `jpeg_archiver_version.h.in` turns it into the generated `<jpeg_archiver_version.h>` (`jpeg-archiver-version` target).
+
+Linux and other non-Windows systems (`BUILD_GUI` on):
+
+```
+bin/jpeg-archiver, bin/jpeg-archiver-cli
+share/applications/ru.pp.tower.jpeg-archiver.desktop      (desktop-file-validate must pass)
+share/icons/hicolor/scalable/apps/jpeg-archiver.svg
+share/icons/hicolor/{16,24,32,48,64,128,256}x*/apps/jpeg-archiver.png
+share/licenses/jpeg-archiver/{LICENSE,iqa/LICENSE,libjpeg-turbo/*,fugue-icons/NOTICE.md}
+```
+
+Windows: the top-level `CMakeLists.txt` sets `CMAKE_INSTALL_BINDIR` to `.` (overriding any `-D` value), so `jpeg-archiver.exe`, `jpeg-archiver-cli.exe` and `licenses/` (the same subfolders) end up in the install root; no `.desktop` file and no icon files (the `.ico` is inside the exe). Without the GUI, the desktop file, the icons and the Fugue notice are not installed.
+
+Licenses: our `LICENSE` (MIT); `third_party/iqa/LICENSE` (the BSD text of the IQA headers, verbatim); libjpeg-turbo's `licenses/` folder from the Conan package (found through `libjpeg-turbo_PACKAGE_FOLDER_<CONFIG>`, per configuration; skipped for a system libjpeg; with a Conan libjpeg but no license folder for the installed configuration, configure (single-config) or install prints a warning instead of skipping silently); the attribution of the toolbar icons of `gui/icons/` (Fugue Icons, CC BY 3.0), which the README links to.
+
+The application icon is `packaging/icons/jpeg-archiver.svg` (our own, MIT). The PNGs (`packaging/icons/<N>x<N>/jpeg-archiver.png`, N = 16, 24, 32, 48, 64, 128, 256) and `jpeg-archiver.ico` are generated from it and committed, so the build needs no SVG tool. After changing the SVG run `packaging/icons/generate.sh` (needs `rsvg-convert` and ImageMagick `magick`) and commit the result.
 
 ## Formatting and static analysis
 
