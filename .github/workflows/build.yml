@@ -14,6 +14,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# libjpeg-turbo and GoogleTest come from Conan (conanfile.py); Qt does not
+# (with_qt=False): apt on Linux, install-qt-action on Windows.
 jobs:
   linux:
     name: Linux
@@ -21,31 +23,37 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Install dependencies
+      - name: Install system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build qt6-base-dev libgl-dev libjpeg-turbo8-dev imagemagick
+          sudo apt-get install -y --no-install-recommends ninja-build qt6-base-dev libgl-dev
+
+      - name: Install Conan
+        run: |
+          pipx install "conan>=2.0,<3"
+          conan profile detect --force
+
+      - name: Cache Conan packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
+          restore-keys: conan-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: >-
+          conan install . --build=missing -s build_type=Release
+          -c tools.cmake.cmaketoolchain:generator=Ninja
 
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake --preset conan-release
 
       - name: Build
-        run: cmake --build build
+        run: cmake --build --preset conan-release
 
-      - name: Smoke test CLI
-        # An explicit bash shell runs with -eo pipefail, so a failing CLI fails the step despite `| tee`.
-        shell: bash
-        run: |
-          cli=build/jpeg-archiver-cli/jpeg-archiver-cli
-          convert -size 640x480 plasma:fractal -quality 95 in.jpg
-          "$cli" in.jpg out.jpg 2>&1 | tee first.log
-          grep -q '^DONE ' first.log
-          identify -regard-warnings out.jpg
-          # A second pass must recognise the "processed" marker and not recompress.
-          "$cli" out.jpg out2.jpg 2>&1 | tee second.log
-          grep -q '^COPY ' second.log
-          cmp out.jpg out2.jpg
+      # tests/ runs the CLI as a black box, including the second-pass "processed" marker check.
+      - name: Test
+        run: ctest --preset conan-release --output-on-failure
 
   windows:
     name: Windows
@@ -59,9 +67,29 @@ jobs:
           version: '6.8.*'
           cache: true
 
-      # libjpeg-turbo is downloaded and built by jpeg-recompress/FindJpegTurbo.cmake.
+      - name: Install Conan
+        run: |
+          pipx install "conan>=2.0,<3"
+          conan profile detect --force
+
+      - name: Cache Conan packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
+          restore-keys: conan-${{ runner.os }}-
+
+      # The detected MSVC profile defaults to C++14; GoogleTest needs C++17.
+      - name: Install dependencies
+        run: conan install . --build=missing -s build_type=Release -s compiler.cppstd=17
+
+      # Visual Studio is a multi-config generator: Conan names its configure
+      # preset conan-default and its build and test presets conan-release.
       - name: Configure
-        run: cmake -S . -B build
+        run: cmake --preset conan-default
 
       - name: Build
-        run: cmake --build build --config Release
+        run: cmake --build --preset conan-release
+
+      - name: Test
+        run: ctest --preset conan-release --output-on-failure

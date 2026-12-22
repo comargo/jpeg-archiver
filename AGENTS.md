@@ -10,7 +10,7 @@ Three CMake targets, configured from the top-level `CMakeLists.txt`:
 
 - `jpeg-recompress/`: the recompression library. Its public API is C; the implementation is C++.
 - `jpeg-archiver-cli/`: a one-file C11 driver.
-- `jpeg-archiver-gui/`: a Qt 6 / C++17 dialog. The executable target is `jpeg-archiver`.
+- `jpeg-archiver-gui/`: a Qt 6 / C++23 dialog. The executable target is `jpeg-archiver`.
 
 ## Where the instructions live
 

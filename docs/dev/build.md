@@ -1,27 +1,62 @@
 # Build and verification
 
-CMake, out-of-source (`.gitignore` ignores any `*build*/` directory). Always configure from the top-level directory:
+CMake ≥ 3.23, out-of-source (`.gitignore` ignores any `*build*/` directory and the `CMakeUserPresets.json` that Conan writes). C++23 is required for every C++ target (`CMAKE_CXX_STANDARD 23`, no extensions); the C sources (`iqa/`, the CLI) stay C. Dependencies come from Conan 2 (`conanfile.py`, generators `CMakeDeps` and `CMakeToolchain`); CMake finds them with plain `find_package`. Always configure from the top-level directory:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build
-# binaries: build/jpeg-archiver-gui/jpeg-archiver, build/jpeg-archiver-cli/jpeg-archiver-cli
+conan install . --build=missing -s build_type=Debug
+cmake --preset conan-debug
+cmake --build --preset conan-debug
+ctest --preset conan-debug --output-on-failure
+# binaries: build/Debug/jpeg-archiver-gui/jpeg-archiver, build/Debug/jpeg-archiver-cli/jpeg-archiver-cli
 ```
 
-`jpeg-recompress/CMakeLists.txt` declares `LANGUAGES C` but contains `.cpp` files. It builds only because the top-level project enables C++, so do not configure that subdirectory on its own.
+`cmake_layout` puts each build type in `build/<BuildType>/`, with the toolchain in `build/<BuildType>/generators/conan_toolchain.cmake`. `conan` may not be on `PATH`: check `conan --version` first, and if it is missing ask before installing it (a virtualenv in the scratchpad works; set `CONAN_HOME` there too to keep the user's `~/.conan2` untouched).
+
+Options (CMake option / Conan option, both `ON` / `True` by default):
+
+- `BUILD_GUI` / `build_gui`: build the Qt GUI. Off: Qt is not looked up at all.
+- `BUILD_TESTS` / `build_tests`: build the GoogleTest suite in `tests/` and enable `ctest`. Off: Conan does not install GoogleTest.
+- Conan option `with_qt` (default `False`): Qt 6 from Conan (`qt/6.8.5`, Widgets and Concurrent) instead of the system. ConanCenter has no prebuilt Qt for most compilers, so it is built from source and takes hours.
+
+The Conan options reach CMake as cache variables in the preset. The toolchain does not set the C++ standard (`tc.blocks.remove("cppstd")`), so the profile's `compiler.cppstd` only affects how dependencies are built; GoogleTest needs at least 17 (MSVC's detected profile has 14: pass `-s compiler.cppstd=17`).
+
+libjpeg is looked up once, in the top-level `CMakeLists.txt` (`find_package(JPEG)`, target `JPEG::JPEG`, which Conan's libjpeg-turbo package provides), so the library and the tests share one target. Do not configure a subdirectory on its own. Without Conan, the same `find_package` calls find system packages (`cmake -S . -B build`).
 
 ## Dependencies
 
-- **Qt 6** (Widgets, Concurrent) for the GUI.
-- **libjpeg / libjpeg-turbo**: found with `find_package(JPEG)` everywhere except Windows. On Windows, `jpeg-recompress/FindJpegTurbo.cmake` uses `ExternalProject` to download libjpeg-turbo 3.0.2 and build it statically, so the build needs network access. The result is aliased to `JPEG::JPEG`.
+- **libjpeg-turbo** (`libjpeg-turbo/3.2.2`, static): always. The quality reference values in the tests depend on the libjpeg encoder; when the version changes and a test's quality moves, find out why instead of updating the reference.
+- **GoogleTest** (`gtest/1.18.0`): only with tests.
+- **Qt 6** (Widgets, Concurrent): only with the GUI; from the system (Windows: the official installer or install-qt-action) unless `with_qt`.
 - On Windows the CLI also links the bundled `jpeg-archiver-cli/getopt` shim.
+
+## Tests
+
+`tests/` runs `jpeg-archiver-cli` as a separate process (black box) and uses libjpeg only to generate input images and inspect the output; no binary images are committed. The tests cover recompression of an ordinary RGB image, a byte-identical copy on the second pass (the "processed" marker), EXIF preservation and the quality chosen for a fixed set of images.
 
 ## Checking a change
 
-There are no automated tests, lint configuration or CI. To check a change by hand, run the CLI on one file:
+Build with warnings and sanitizers, then run the tests; also check a build without the GUI. Both reuse the toolchain from `conan install` (flags only for the project, not the dependencies):
 
 ```sh
-build/jpeg-archiver-cli/jpeg-archiver-cli <in.jpg> <out.jpg> [attempts]
+conan install . --build=missing -s build_type=Debug
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_TOOLCHAIN_FILE=build/Debug/generators/conan_toolchain.cmake \
+  -DCMAKE_C_FLAGS="-Wall -Wextra -fsanitize=address,undefined" \
+  -DCMAKE_CXX_FLAGS="-Wall -Wextra -fsanitize=address,undefined"
+cmake --build build-asan && ctest --test-dir build-asan --output-on-failure
+
+cmake -S . -B build-nogui -DCMAKE_BUILD_TYPE=Debug -DBUILD_GUI=OFF \
+  -DCMAKE_TOOLCHAIN_FILE=build/Debug/generators/conan_toolchain.cmake
+cmake --build build-nogui && ctest --test-dir build-nogui --output-on-failure
 ```
 
-Running it again on its own output must report `COPY` or `SKIP`, because the file already carries the "processed" marker.
+`-Wall -Wextra` currently reports 16 warnings in `jpeg-recompress/` and `iqa/` (unused parameters, a missing field initializer, an unused variable). A change must not add new ones.
+
+## CI
+
+`.github/workflows/build.yml` runs on push and pull requests to `main` and `dev`. Actions are pinned to commit SHAs; keep them pinned when updating. Check the workflow with `actionlint`.
+
+Both jobs install Conan with `pipx`, cache `~/.conan2/p` with `actions/cache` (key: OS and the hash of `conanfile.py`), run `conan install` with `build_type=Release` and then build and test through the Conan presets.
+
+- Linux (ubuntu-24.04, GCC 13, Ninja): Qt from apt (`qt6-base-dev`).
+- Windows (MSVC, Visual Studio generator): Qt 6.8 from install-qt-action, `-s compiler.cppstd=17` for GoogleTest; presets `conan-default` (configure) and `conan-release` (build, test). Windows cannot be checked locally.
