@@ -20,9 +20,6 @@ qt_add_executable(jpeg-archiver WIN32
     processlogmodel.h
     processlogmodel.cpp
 )
-set_target_properties(jpeg-archiver PROPERTIES
-    CXX_STANDARD 17
-    CXX_STANDARD_REQUIRED ON)
 target_link_libraries(jpeg-archiver PRIVATE Qt6::Widgets Qt6::Concurrent jpeg-recompress)
 
 install(TARGETS jpeg-archiver)
