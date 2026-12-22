@@ -8,7 +8,7 @@ Requirements:
 
 - CMake 3.23 or newer and a C++23 compiler (CI uses GCC 13 and MSVC 2022).
 - [Conan 2](https://conan.io) for libjpeg-turbo and GoogleTest (for example `pipx install conan`).
-- Qt 6 (Widgets, Concurrent) for the GUI: from the system packages (Debian/Ubuntu: `qt6-base-dev`) or the official Qt installer, or from Conan (see below).
+- Qt 6 (Widgets, Concurrent) for the GUI: from the system packages (Debian/Ubuntu: `qt6-base-dev`, and `qt6-qpa-plugins` for the offscreen plugin of the GUI tests when installing without recommended packages) or the official Qt installer, or from Conan (see below).
 
 ```sh
 conan profile detect                      # once, creates the default profile

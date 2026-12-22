@@ -1,0 +1,551 @@
+// Tests of the GUI: ProcessLogModel and MainDialog driven through its widgets.
+// Run on Qt's offscreen platform. Messages the dialog would show in a modal
+// box are collected by a subclass.
+#include "jpeg_test_utils.h"
+
+#include <maindialog.h>
+#include <pathconv.h>
+#include <processlogmodel.h>
+
+#include <gtest/gtest.h>
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSettings>
+#include <QTableView>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QThreadPool>
+
+#include <filesystem>
+#include <format>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+namespace batch = jpeg_archiver::batch;
+
+namespace {
+
+bool waitUntil(const std::function<bool()> &condition, int timeoutMs = 30000)
+{
+    for(int waited = 0; waited < timeoutMs; waited += 5) {
+        QCoreApplication::processEvents();
+        if(condition())
+            return true;
+        QThread::msleep(5);
+    }
+    return condition();
+}
+
+class TestDialog : public MainDialog
+{
+public:
+    QStringList messages;
+    bool interrupt = true;
+    int confirmCalls = 0;
+    bool finishWhileAsking = false;
+    bool processingOnEntry = false;   // isProcessing() when the box opened
+    bool processingOnReturn = true;   // isProcessing() when it closed
+
+protected:
+    void showMessage(const QString &text) override { messages << text; }
+    bool confirmInterrupt() override
+    {
+        ++confirmCalls;
+        processingOnEntry = isProcessing();
+        if(finishWhileAsking)
+            waitUntil([this] { return !isProcessing(); });
+        processingOnReturn = isProcessing();
+        return interrupt;
+    }
+};
+
+class GuiTest : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        QSettings().clear();
+        ASSERT_TRUE(dir.isValid());
+        root = toPath(dir.path());
+    }
+
+    fs::path makeJpeg(const fs::path &path, int size = 128, std::uint32_t seed = 1)
+    {
+        fs::create_directories(path.parent_path());
+        testutil::writeFile(path, testutil::encodeJpeg(testutil::makeImage(testutil::Pattern::Blurred, size, size, seed), 95));
+        return path;
+    }
+
+    template <class W> W *child(QDialog &d, const char *name)
+    {
+        W *w = d.findChild<W *>(name);
+        EXPECT_NE(w, nullptr) << name;
+        return w;
+    }
+
+    void fill(TestDialog &d, const fs::path &in, const fs::path &out, bool overwrite = false)
+    {
+        child<QLineEdit>(d, "inputLineEdit")->setText(toQString(in));
+        child<QLineEdit>(d, "outputLineEdit")->setText(toQString(out));
+        child<QCheckBox>(d, "overwriteCheckBox")->setChecked(overwrite);
+    }
+
+    void start(TestDialog &d) { child<QDialogButtonBox>(d, "buttonBox")->button(QDialogButtonBox::Ok)->click(); }
+
+    void run(TestDialog &d)
+    {
+        start(d);
+        ASSERT_TRUE(waitUntil([&] { return !d.isProcessing(); }));
+    }
+
+    ProcessLogModel *model(TestDialog &d)
+    {
+        return qobject_cast<ProcessLogModel *>(child<QTableView>(d, "logView")->model());
+    }
+
+    QTemporaryDir dir;
+    fs::path root;
+};
+
+batch::FileReport report(batch::Status status, int quality, std::uintmax_t in, std::uintmax_t out,
+                         const std::string &message = {})
+{
+    batch::FileReport r;
+    r.input = "a.jpg";
+    r.status = status;
+    r.quality = quality;
+    r.inSize = in;
+    r.outSize = out;
+    r.message = message;
+    return r;
+}
+
+}  // namespace
+
+TEST(ProcessLogModelTest, RowsComeFromReports)
+{
+    ProcessLogModel m;
+    m.append(report(batch::Status::Recompressed, 77, 2000, 1000));
+    m.append(report(batch::Status::Copied, 0, 500, 500, "no gain"));
+    m.append(report(batch::Status::Failed, 0, 0, 0, "corrupt"));
+    ASSERT_EQ(m.rowCount(), 3);
+    auto text = [&](int row, int col) { return m.index(row, col).data().toString(); };
+    EXPECT_EQ(text(0, ProcessLogModel::File), "a.jpg");
+    EXPECT_EQ(text(0, ProcessLogModel::Status), "DONE");
+    EXPECT_EQ(text(0, ProcessLogModel::Quality), "77");
+    EXPECT_EQ(text(0, ProcessLogModel::Ratio), "50%");
+    EXPECT_EQ(text(1, ProcessLogModel::Status), "COPY");
+    EXPECT_FALSE(m.index(1, ProcessLogModel::Quality).data().isValid());
+    EXPECT_EQ(text(1, ProcessLogModel::Message), "no gain");
+    EXPECT_EQ(text(2, ProcessLogModel::Status), "ERR");
+    EXPECT_EQ(text(2, ProcessLogModel::Message), "corrupt");
+    EXPECT_FALSE(m.index(2, ProcessLogModel::OutSize).data().isValid());
+    EXPECT_EQ(m.report(2).message, "corrupt");
+    m.clear();
+    EXPECT_EQ(m.rowCount(), 0);
+}
+
+// Keys sort the rows, equal keys keep insertion order, append goes last.
+TEST(ProcessLogModelTest, InsertOrderedSortsByKey)
+{
+    ProcessLogModel m;
+    auto named = [](const char *name) {
+        batch::FileReport r;
+        r.input = name;
+        return r;
+    };
+    m.insertOrdered(3, named("c"));
+    m.insertOrdered(1, named("a"));
+    m.insertOrdered(2, named("b"));
+    m.insertOrdered(2, named("b2"));
+    m.insertOrdered(1, named("a2"));
+    m.append(named("last"));
+    const std::vector<std::string> expected{"a", "a2", "b", "b2", "c", "last"};
+    ASSERT_EQ(m.rowCount(), static_cast<int>(expected.size()));
+    for(int i = 0; i < m.rowCount(); ++i)
+        EXPECT_EQ(m.report(i).input.string(), expected[static_cast<std::size_t>(i)]) << i;
+}
+
+// A size over 1 MiB used to show KB because the second `if` overrode the first.
+TEST(ProcessLogModelTest, SizeUnits)
+{
+    EXPECT_EQ(ProcessLogModel::sizeToString(0), "0 bytes");
+    EXPECT_EQ(ProcessLogModel::sizeToString(1023), "1023 bytes");
+    EXPECT_EQ(ProcessLogModel::sizeToString(1024), "1.00 KB");
+    EXPECT_EQ(ProcessLogModel::sizeToString(1536), "1.50 KB");
+    EXPECT_EQ(ProcessLogModel::sizeToString(1024 * 1024 - 1), "1.00 MB");
+    EXPECT_EQ(ProcessLogModel::sizeToString(1024 * 1024 - 100), "1023.90 KB");
+    EXPECT_EQ(ProcessLogModel::sizeToString(1024 * 1024), "1.00 MB");
+    EXPECT_EQ(ProcessLogModel::sizeToString(5 * 1024 * 1024 + 512 * 1024), "5.50 MB");
+}
+
+// The single-file output used to be taken from the input field.
+TEST_F(GuiTest, SingleFileGoesToOutputField)
+{
+    const fs::path in = makeJpeg(root / "in" / "photo.jpg");
+    const fs::path out = root / "out" / "result.jpg";
+    TestDialog d;
+    fill(d, in, out);
+    run(d);
+    EXPECT_TRUE(d.messages.isEmpty());
+    EXPECT_TRUE(fs::exists(out));
+    EXPECT_TRUE(fs::exists(in));
+    ASSERT_EQ(model(d)->rowCount(), 1);
+    EXPECT_EQ(model(d)->report(0).status, batch::Status::Recompressed);
+    EXPECT_EQ(model(d)->report(0).output, out);
+    EXPECT_EQ(model(d)->index(0, ProcessLogModel::Status).data().toString(), "DONE");
+}
+
+#ifndef _WIN32
+TEST(ProcessLogModelTest, MessageEncodingRoundTrips)
+{
+    const std::string cyrillic = "\xd0\xbe\xd1\x88\xd0\xb8\xd0\xb1\xd0\xba\xd0\xb0";  // "ошибка" in UTF-8
+    EXPECT_EQ(messageToQString(cyrillic), QString::fromUtf8("ошибка"));
+    ProcessLogModel m;
+    m.append(report(batch::Status::Failed, 0, 0, 0, cyrillic));
+    EXPECT_EQ(m.index(0, ProcessLogModel::Message).data().toString(), QString::fromUtf8("ошибка"));
+    EXPECT_EQ(m.index(0, ProcessLogModel::File).data(Qt::ToolTipRole).toString(), QString::fromUtf8("ошибка"));
+}
+#endif
+
+// Spaces pasted around a path must not end up in the file names. On Windows
+// only the leading spaces are effectively tested: Win32 strips trailing ones.
+TEST_F(GuiTest, SurroundingSpacesAreTrimmed)
+{
+    const fs::path in = makeJpeg(root / "in" / "photo.jpg");
+    const fs::path out = root / "out" / "result.jpg";
+    TestDialog d;
+    fill(d, in, out);
+    child<QLineEdit>(d, "inputLineEdit")->setText("  " + toQString(in) + " ");
+    child<QLineEdit>(d, "outputLineEdit")->setText(" " + toQString(out) + "  ");
+    run(d);
+    EXPECT_TRUE(d.messages.isEmpty());
+    EXPECT_TRUE(fs::exists(out));
+    // Not fs::exists("result.jpg  "): Windows strips trailing spaces.
+    std::vector<std::string> names;
+    for(const auto &e : fs::directory_iterator(root / "out"))
+        names.push_back(e.path().filename().string());
+    EXPECT_EQ(names, std::vector<std::string>{"result.jpg"});
+}
+
+TEST_F(GuiTest, DirectoryKeepsRelativePaths)
+{
+    makeJpeg(root / "in" / "a.jpg", 128, 1);
+    makeJpeg(root / "in" / "sub" / "b.JPEG", 128, 2);
+    testutil::writeFile(root / "in" / "notes.txt", {'x'});
+    TestDialog d;
+    fill(d, root / "in", root / "out");
+    run(d);
+    EXPECT_TRUE(d.messages.isEmpty());
+    EXPECT_TRUE(fs::exists(root / "out" / "a.jpg"));
+    EXPECT_TRUE(fs::exists(root / "out" / "sub" / "b.JPEG"));
+    EXPECT_EQ(model(d)->rowCount(), 2);
+}
+
+// Files that are not recompressed are copied, an error is logged as ERR.
+TEST_F(GuiTest, FailedFileIsLoggedAndOthersGoOn)
+{
+    makeJpeg(root / "in" / "a.jpg");
+    testutil::writeFile(root / "in" / "bad.jpg", {1, 2, 3, 4});
+    TestDialog d;
+    fill(d, root / "in", root / "out");
+    run(d);
+    ASSERT_EQ(model(d)->rowCount(), 2);
+    // Rows are in scan (sorted) order: a.jpg, bad.jpg.
+    EXPECT_EQ(model(d)->report(0).input.filename(), "a.jpg");
+    EXPECT_NE(model(d)->report(0).status, batch::Status::Failed);
+    EXPECT_EQ(model(d)->report(1).input.filename(), "bad.jpg");
+    EXPECT_EQ(model(d)->report(1).status, batch::Status::Failed);
+    EXPECT_TRUE(fs::exists(root / "out" / "a.jpg"));
+}
+
+// Rows come in scan order although the workers finish in any order.
+TEST_F(GuiTest, RowsAreInScanOrder)
+{
+    if(QThreadPool::globalInstance()->maxThreadCount() < 2)
+        GTEST_SKIP() << "needs at least two worker threads";
+    const int count = 2 * QThreadPool::globalInstance()->maxThreadCount() + 12;
+    std::vector<std::string> expected;
+    for(int i = 0; i < count; ++i) {
+        // Different sizes, so that the completion order differs from the name order.
+        const std::string name = std::format("p{:04}.jpg", i);
+        makeJpeg(root / "in" / name, i % 2 ? 64 : 320, static_cast<std::uint32_t>(i));
+        expected.push_back(name);
+    }
+    TestDialog d;
+    fill(d, root / "in", root / "out");
+    run(d);
+    ASSERT_EQ(model(d)->rowCount(), count);
+    for(int i = 0; i < count; ++i)
+        EXPECT_EQ(model(d)->report(i).input.filename().string(), expected[static_cast<std::size_t>(i)]) << i;
+}
+
+// A refused attempt must not leave the previous rows behind.
+TEST_F(GuiTest, RefusedAttemptClearsTheLog)
+{
+    const fs::path in = makeJpeg(root / "photo.jpg");
+    TestDialog d;
+    fill(d, in, root / "out.jpg");
+    run(d);
+    ASSERT_EQ(model(d)->rowCount(), 1);
+    fill(d, root / "missing.jpg", root / "out2.jpg");
+    start(d);
+    EXPECT_EQ(d.messages.size(), 1);
+    EXPECT_EQ(model(d)->rowCount(), 0);
+}
+
+TEST_F(GuiTest, CyrillicPaths)
+{
+    const fs::path in = makeJpeg(root / fs::path(u"вход") / fs::path(u"фото.jpg"));
+    const fs::path out = root / fs::path(u"выход") / fs::path(u"результат.jpg");
+    TestDialog d;
+    fill(d, in, out);
+    run(d);
+    EXPECT_TRUE(d.messages.isEmpty());
+    EXPECT_TRUE(fs::exists(out));
+    ASSERT_EQ(model(d)->rowCount(), 1);
+    EXPECT_EQ(model(d)->index(0, ProcessLogModel::File).data().toString(), toQString(in));
+    EXPECT_EQ(toPath(toQString(out)), out);
+}
+
+TEST_F(GuiTest, EmptyOrMissingPathsDoNotStart)
+{
+    const fs::path in = makeJpeg(root / "photo.jpg");
+    TestDialog d;
+    fill(d, {}, root / "out.jpg");
+    start(d);
+    EXPECT_EQ(d.messages.size(), 1);
+    EXPECT_FALSE(d.isProcessing());
+
+    fill(d, in, {});
+    start(d);
+    EXPECT_EQ(d.messages.size(), 2);
+    EXPECT_FALSE(d.isProcessing());
+
+    fill(d, root / "missing.jpg", root / "out.jpg");
+    start(d);
+    EXPECT_EQ(d.messages.size(), 3);
+    EXPECT_FALSE(d.isProcessing());
+    EXPECT_FALSE(fs::exists(root / "out.jpg"));
+    EXPECT_EQ(model(d)->rowCount(), 0);
+
+    fs::create_directories(root / "empty");
+    fill(d, root / "empty", root / "out");
+    start(d);
+    EXPECT_EQ(d.messages.size(), 4);
+    EXPECT_FALSE(d.isProcessing());
+}
+
+TEST_F(GuiTest, InPlaceNeedsOverwrite)
+{
+    const fs::path in = makeJpeg(root / "photo.jpg", 128, 3);
+    const auto before = testutil::readFile(in);
+    TestDialog d;
+    fill(d, in, in, false);
+    start(d);
+    EXPECT_EQ(d.messages.size(), 1);
+    EXPECT_FALSE(d.isProcessing());
+    EXPECT_EQ(testutil::readFile(in), before);
+
+    // The same file reached through an output directory.
+    fill(d, in, root, false);
+    start(d);
+    EXPECT_EQ(d.messages.size(), 2);
+    EXPECT_FALSE(d.isProcessing());
+
+    // The same file under another name: not lexically equal, so only
+    // equivalent() sees it.
+    std::error_code ec;
+    fs::create_hard_link(in, root / "link.jpg", ec);
+    if(!ec) {
+        fill(d, in, root / "link.jpg", false);
+        start(d);
+        EXPECT_EQ(d.messages.size(), 3);
+        EXPECT_FALSE(d.isProcessing());
+        fs::remove(root / "link.jpg");
+    }
+
+    fill(d, in, in, true);
+    run(d);
+    EXPECT_EQ(d.messages.size(), ec ? 2 : 3);
+    ASSERT_EQ(model(d)->rowCount(), 1);
+    EXPECT_NE(model(d)->report(0).status, batch::Status::Failed);
+}
+
+TEST_F(GuiTest, ExistingOutputIsKeptWithoutOverwrite)
+{
+    const fs::path in = makeJpeg(root / "in.jpg");
+    const fs::path out = makeJpeg(root / "out.jpg", 64, 9);
+    const auto before = testutil::readFile(out);
+    TestDialog d;
+    fill(d, in, out, false);
+    run(d);
+    ASSERT_EQ(model(d)->rowCount(), 1);
+    EXPECT_EQ(model(d)->report(0).status, batch::Status::Failed);
+    EXPECT_EQ(testutil::readFile(out), before);
+
+    fill(d, in, out, true);
+    run(d);
+    EXPECT_NE(model(d)->report(0).status, batch::Status::Failed);
+    EXPECT_NE(testutil::readFile(out), before);
+}
+
+TEST_F(GuiTest, OverwriteIsPersisted)
+{
+    {
+        TestDialog d;
+        child<QCheckBox>(d, "overwriteCheckBox")->setChecked(true);
+    }
+    TestDialog d;
+    EXPECT_TRUE(child<QCheckBox>(d, "overwriteCheckBox")->isChecked());
+}
+
+TEST_F(GuiTest, ExtraOptionsButtonIsGone)
+{
+    TestDialog d;
+    EXPECT_EQ(d.findChild<QPushButton *>("btnExtraOptions"), nullptr);
+}
+
+// Many files so that the run is still going when the dialog is closed.
+TEST_F(GuiTest, CloseDuringWorkCancelsAndClosesCleanly)
+{
+    const int count = 4 * QThreadPool::globalInstance()->maxThreadCount() + 20;
+    for(int i = 0; i < count; ++i)
+        makeJpeg(root / "in" / ("p" + std::to_string(i) + ".jpg"), 256, static_cast<std::uint32_t>(i));
+    {
+        TestDialog d;
+        fill(d, root / "in", root / "out");
+        d.show();
+        start(d);
+        ASSERT_TRUE(d.isProcessing());
+        d.close();
+        EXPECT_EQ(d.confirmCalls, 1);
+        // Closing waits for the workers: still visible right now.
+        EXPECT_TRUE(d.isVisible());
+        ASSERT_TRUE(waitUntil([&] { return !d.isProcessing() && !d.isVisible(); }));
+        EXPECT_LT(model(d)->rowCount(), count);
+        std::size_t written = 0;
+        if(fs::exists(root / "out"))
+            for(const auto &e : fs::directory_iterator(root / "out"))
+                written += e.is_regular_file();
+        EXPECT_LT(written, static_cast<std::size_t>(count));
+    }
+    // Nothing is left running; a new dialog works.
+    TestDialog d2;
+    fill(d2, root / "in" / "p0.jpg", root / "single.jpg");
+    run(d2);
+    EXPECT_TRUE(fs::exists(root / "single.jpg"));
+}
+
+// The confirmation box runs an event loop in which the run may finish; the
+// dialog must then close at once, not wait for a `finished` that never comes.
+TEST_F(GuiTest, RunFinishesWhileAskingToInterrupt)
+{
+    for(int i = 0; i < 5; ++i)
+        makeJpeg(root / "in" / ("p" + std::to_string(i) + ".jpg"), 128, static_cast<std::uint32_t>(i));
+    TestDialog d;
+    d.finishWhileAsking = true;
+    fill(d, root / "in", root / "out");
+    d.show();
+    start(d);
+    d.close();  // no events processed since start(): the run is still going
+    EXPECT_EQ(d.confirmCalls, 1);
+    EXPECT_TRUE(d.processingOnEntry);
+    EXPECT_FALSE(d.processingOnReturn);
+    EXPECT_FALSE(d.isVisible());
+    EXPECT_FALSE(d.isProcessing());
+    EXPECT_EQ(model(d)->rowCount(), 5);
+}
+
+// path::u16string() throws for a name that is not UTF-8; it used to
+// terminate the program from data() and from the scan error message.
+TEST_F(GuiTest, NonUtf8FileNameDoesNotTerminate)
+{
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX file names only";
+#else
+    const fs::path bad = root / "in" / "a\xff.jpg";
+    try {
+        makeJpeg(bad);
+    }
+    catch(const std::exception &) {
+        GTEST_SKIP() << "the file system rejects the name";
+    }
+    if(!fs::exists(bad))
+        GTEST_SKIP() << "the file system rejects the name";
+    TestDialog d;
+    fill(d, root / "in", root / "out");
+    run(d);
+    ASSERT_EQ(model(d)->rowCount(), 1);
+    EXPECT_FALSE(model(d)->index(0, ProcessLogModel::File).data().toString().isEmpty());
+    EXPECT_TRUE(fs::exists(root / "out" / "a\xff.jpg"));
+#endif
+}
+
+// Answering No must not close the dialog even if the run ended meanwhile.
+TEST_F(GuiTest, DeclinedInterruptStaysOpenWhenRunFinishes)
+{
+    for(int i = 0; i < 3; ++i)
+        makeJpeg(root / "in" / ("p" + std::to_string(i) + ".jpg"), 128, static_cast<std::uint32_t>(i));
+    TestDialog d;
+    d.interrupt = false;
+    d.finishWhileAsking = true;
+    fill(d, root / "in", root / "out");
+    d.show();
+    start(d);
+    d.close();
+    EXPECT_EQ(d.confirmCalls, 1);
+    EXPECT_TRUE(d.processingOnEntry);
+    EXPECT_FALSE(d.processingOnReturn);
+    EXPECT_FALSE(d.isProcessing());
+    EXPECT_TRUE(d.isVisible());
+}
+
+TEST_F(GuiTest, DeclinedInterruptKeepsRunning)
+{
+    for(int i = 0; i < 10; ++i)
+        makeJpeg(root / "in" / ("p" + std::to_string(i) + ".jpg"), 128, static_cast<std::uint32_t>(i));
+    TestDialog d;
+    d.interrupt = false;
+    fill(d, root / "in", root / "out");
+    d.show();
+    start(d);
+    d.close();
+    ASSERT_TRUE(waitUntil([&] { return !d.isProcessing(); }));
+    EXPECT_TRUE(d.isVisible());
+    EXPECT_EQ(model(d)->rowCount(), 10);
+}
+
+TEST_F(GuiTest, DestroyingDuringWorkIsSafe)
+{
+    for(int i = 0; i < 30; ++i)
+        makeJpeg(root / "in" / ("p" + std::to_string(i) + ".jpg"), 256, static_cast<std::uint32_t>(i));
+    {
+        TestDialog d;
+        fill(d, root / "in", root / "out");
+        start(d);
+        ASSERT_TRUE(d.isProcessing());
+    }
+    QCoreApplication::processEvents();
+}
+
+int main(int argc, char **argv)
+{
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("jpeg-archiver-tests");
+    QCoreApplication::setApplicationName("gui_tests");
+    // Keep the settings out of the user's profile.
+    QTemporaryDir settingsDir;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+    ::testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+}

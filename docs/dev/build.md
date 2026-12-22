@@ -30,10 +30,11 @@ libjpeg is looked up once, in the top-level `CMakeLists.txt` (`find_package(JPEG
 
 ## Tests
 
-Three GoogleTest suites in `tests/`; all generate their input images with libjpeg (`jpeg_test_utils`), so no binary images are committed:
+Four GoogleTest suites in `tests/`; all generate their input images with libjpeg (`jpeg_test_utils`), so no binary images are committed:
 
 - `cli_tests` runs `jpeg-archiver-cli` as a separate process (black box): recompression of an ordinary RGB image, a byte-identical copy on the second pass (the "processed" marker), EXIF preservation, `ERR` and exit code 1 on corrupt input, `COPY` for CMYK and for a file that would not shrink, directories processed recursively, and the quality chosen for a fixed set of images.
 - `batch_tests` calls the batch layer: the scanner (letter case, symlink loops, output inside the input, unreadable directories) and `processFile()` (copies, corrupt input, overwrite, in place, a failed write keeps the existing output). Tests that need symlinks or read-only directories skip themselves where the platform or root does not allow them.
+- `gui_tests` (only with `BUILD_GUI`) runs the dialog and the log model on Qt's offscreen platform (`QT_QPA_PLATFORM=offscreen`, set by ctest and by its `main`), driving the dialog through its widgets: a single file, a directory, Cyrillic paths, empty or missing paths, in place without overwrite, rows in scan order, a refused attempt clearing the log, cancel and close during work (also when the run finishes while the confirmation is open), the size units of the log.
 - `core_tests` calls the core API: the outcomes and errors of `recompress()`, grayscale, metadata (JFIF density, Adobe, ICC, strip) and the EXIF helpers.
 
 Every fixed bug gets a test.
@@ -65,5 +66,5 @@ The script lists the warnings but does not judge them. `-Wall -Wextra` currently
 
 Both jobs install Conan with `pipx`, cache `~/.conan2/p` with `actions/cache` (key: OS and the hash of `conanfile.py`), run `conan install` with `build_type=Release` and then build and test through the Conan presets.
 
-- Linux (ubuntu-24.04, GCC 13, Ninja): Qt from apt (`qt6-base-dev`).
+- Linux (ubuntu-24.04, GCC 13, Ninja): Qt from apt (`qt6-base-dev`, and `qt6-qpa-plugins` for the offscreen plugin of `gui_tests`).
 - Windows (MSVC, Visual Studio generator): Qt 6.8 from install-qt-action, `-s compiler.cppstd=17` for GoogleTest; presets `conan-default` (configure) and `conan-release` (build, test). Windows cannot be checked locally.

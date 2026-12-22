@@ -1,6 +1,6 @@
 # batch
 
-The file layer, CMake target `jpeg-archiver-batch` (static, C++23, namespace `jpeg_archiver::batch`). It uses `std::filesystem` and the core API (`recompressor.h`), no Qt. Front ends (CLI, later the GUI) call only this layer, not `core::recompress()` directly.
+The file layer, CMake target `jpeg-archiver-batch` (static, C++23, namespace `jpeg_archiver::batch`). It uses `std::filesystem` and the core API (`recompressor.h`), no Qt. Front ends (CLI and GUI) call only this layer, not `core::recompress()` directly.
 
 ## Modules
 
@@ -23,5 +23,5 @@ The file layer, CMake target `jpeg-archiver-batch` (static, C++23, namespace `jp
 - Both entry points are `noexcept`: they catch `std::exception` (allocation, `std::random_device`, path conversion) and report it. Keep new code inside their `try`.
 - A file this call creates (the exclusive output or the temporary) is owned by `RemoveOnExit` until it is published, so an exception cannot leave it behind. Whatever can throw after a successful write (the report's message) is prepared before it, so a written file is never reported as `Failed`.
 - Files are opened with `_wfopen_s` on Windows and `fopen` elsewhere (`openFile` in `file_processor.cpp`) so that non-ASCII names work; do not use narrow `path::string()` for file access.
-- No shared mutable state: `processFile` will run on several threads at once in the GUI.
+- No shared mutable state: `processFile` runs on several threads at once in the GUI.
 - `tests/batch_test.cpp` covers this layer; tests that need read-only directories or symlinks skip themselves where the platform does not allow them (root, Windows without the symlink privilege).

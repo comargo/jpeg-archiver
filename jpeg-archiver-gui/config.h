@@ -2,12 +2,11 @@
 #define CONFIG_H
 
 #include <QMetaType>
-#include <QString>
 
-#include <options.h>
+#include <batch_options.h>
 
-// Core options plus the GUI-only settings (overwrite, copy). The quality
-// level and the method together give Options::target.
+// A thin wrapper around batch::BatchOptions. The quality level and the method
+// together give Options::target.
 class Config
 {
 public:
@@ -16,7 +15,7 @@ public:
 
     Config();
 
-    const jpeg_archiver::core::Options &options() const;
+    const jpeg_archiver::batch::BatchOptions &options() const;
 
     Quality quality() const;
     void setQuality(Quality quality);
@@ -39,19 +38,12 @@ public:
     bool progressive() const;
     void setProgressive(bool progressive);
 
-    // Copy the input to the output when it is not recompressed (already
-    // processed, no gain, unsupported); otherwise such a file is an error.
-    bool copy() const;
-    void setCopy(bool copy);
-
     bool overwrite() const;
     void setOverwrite(bool overwrite);
 
 private:
-    bool m_overwrite = false;
-    bool m_copy = true;
     Quality m_quality = Quality::Medium;
-    jpeg_archiver::core::Options m_options;
+    jpeg_archiver::batch::BatchOptions m_options;
 };
 
 Q_DECLARE_METATYPE(jpeg_archiver::core::Quality);

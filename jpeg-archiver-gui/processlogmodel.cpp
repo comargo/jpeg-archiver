@@ -1,49 +1,14 @@
 #include "processlogmodel.h"
+#include "pathconv.h"
 
 #include <QIcon>
-#include <QMutex>
 
-enum class Sections : int{
-    File = 0,
-    Quality = 1,
-    InSize = 2,
-    OutSize = 3,
-    Ratio = 4,
-    LastColumn,
-};
+#include <algorithm>
 
-class ProcessLogModelPrivate {
-    ProcessLogModel* q_ptr;
-    Q_DECLARE_PUBLIC(ProcessLogModel)
-
-    struct ModelData {
-        QString fileName;
-        int quality;
-        int insize;
-        int outsize;
-        bool status;
-        QString failureReason;
-    };
-
-    QList<ModelData> model;
-
-    QVariant dataDisplay(const QModelIndex &index) const;
-    QVariant sizeToString(int size) const;
-
-    void append(const ModelData &modelData);
-
-    QMutex mtxModel;
-};
-
+namespace batch = jpeg_archiver::batch;
 
 ProcessLogModel::ProcessLogModel(QObject *parent)
     : QAbstractTableModel(parent)
-    , d_ptr(new ProcessLogModelPrivate{})
-{
-    d_ptr->q_ptr = this;
-}
-
-ProcessLogModel::~ProcessLogModel()
 {
 }
 
@@ -51,148 +16,143 @@ QVariant ProcessLogModel::headerData(int section, Qt::Orientation orientation, i
 {
     if(role != Qt::DisplayRole)
         return QVariant{};
-    if(Qt::Orientation::Horizontal == orientation) {
-        switch (Sections(section)) {
-        case Sections::File:
-            return tr("File name");
-        case Sections::Quality:
-            return tr("Quality");
-        case Sections::InSize:
-            return tr("Original size");
-        case Sections::OutSize:
-            return tr("New file size");
-        case Sections::Ratio:
-            return tr("Compression ratio");
-        default:
-            return QVariant{};
-        }
-    }
-    else {
+    if(Qt::Orientation::Horizontal != orientation)
         return section;
+    switch (section) {
+    case File:
+        return tr("File name");
+    case Status:
+        return tr("Status");
+    case Quality:
+        return tr("Quality");
+    case InSize:
+        return tr("Original size");
+    case OutSize:
+        return tr("New file size");
+    case Ratio:
+        return tr("Compression ratio");
+    case Message:
+        return tr("Message");
+    default:
+        return QVariant{};
     }
 }
 
 int ProcessLogModel::rowCount(const QModelIndex &parent) const
 {
-    Q_D(const ProcessLogModel);
     if (parent.isValid())
         return 0;
-    return d->model.size();
+    return static_cast<int>(m_reports.size());
 }
 
 int ProcessLogModel::columnCount(const QModelIndex &parent) const
 {
     if (parent.isValid())
         return 0;
-
-    return static_cast<int>(Sections::LastColumn);
+    return ColumnCount;
 }
 
 QVariant ProcessLogModel::data(const QModelIndex &index, int role) const
 {
-    Q_D(const ProcessLogModel);
-    if (!index.isValid())
+    if (!index.isValid() || index.row() >= m_reports.size())
         return QVariant();
 
-    if(Qt::DisplayRole == role)
-        return d->dataDisplay(index);
-
-    if(index.column() == 0) {
-        auto &modelData = d->model.at(index.row());
-        if(modelData.status) {
-            if(Qt::DecorationRole == role) {
-                if(modelData.quality != 0) {
-                    return QIcon(":/icons/tick-circle.png");
-                }
-                else {
-                    return QIcon(":/icons/exclamation-circle.png");
-                }
-            }
+    const batch::FileReport &r = m_reports.at(index.row());
+    if(Qt::DisplayRole == role) {
+        switch (index.column()) {
+        case File:
+            return toQString(r.input);
+        case Status:
+            return statusText(r.status);
+        case Quality:
+            if(r.status == batch::Status::Recompressed)
+                return QString::number(r.quality);
+            return QVariant{};
+        case InSize:
+            if(r.inSize != 0)
+                return sizeToString(r.inSize);
+            return QVariant{};
+        case OutSize:
+            if(r.status != batch::Status::Failed)
+                return sizeToString(r.outSize);
+            return QVariant{};
+        case Ratio:
+            if(r.status != batch::Status::Failed && r.inSize != 0 && r.outSize != 0)
+                return QString::number(100 * r.outSize / r.inSize) + "%";
+            return QVariant{};
+        case Message:
+            return messageToQString(r.message);
+        default:
+            return QVariant{};
         }
-        else {
-            if(Qt::DecorationRole == role) {
+    }
+
+    if(index.column() == File) {
+        if(Qt::DecorationRole == role) {
+            switch (r.status) {
+            case batch::Status::Recompressed:
+                return QIcon(":/icons/tick-circle.png");
+            case batch::Status::Copied:
+                return QIcon(":/icons/exclamation-circle.png");
+            case batch::Status::Failed:
                 return QIcon(":/icons/cross-circle.png");
             }
-            if(Qt::ToolTipRole == role) {
-                return modelData.failureReason;
-            }
         }
+        if(Qt::ToolTipRole == role && !r.message.empty())
+            return messageToQString(r.message);
     }
     return QVariant();
 }
 
-void ProcessLogModel::appendSuccess(QString filename, int quality, int inSize, int outSize)
+void ProcessLogModel::append(const batch::FileReport &report)
 {
-    Q_D(ProcessLogModel);
-    d->append({filename, quality, inSize, outSize, true, QString()});
+    insertOrdered(m_keys.isEmpty() ? 0 : m_keys.last() + 1, report);
 }
 
-void ProcessLogModel::appendError(QString filename, QString reason)
+void ProcessLogModel::insertOrdered(int key, const batch::FileReport &report)
 {
-    Q_D(ProcessLogModel);
-    d->append({filename, 0, 0, 0, false, reason});
+    const auto row = static_cast<int>(std::upper_bound(m_keys.cbegin(), m_keys.cend(), key) - m_keys.cbegin());
+    beginInsertRows(QModelIndex(), row, row);
+    m_reports.insert(row, report);
+    m_keys.insert(row, key);
+    endInsertRows();
 }
 
 void ProcessLogModel::clear()
 {
-    Q_D(ProcessLogModel);
     beginResetModel();
-    d->model.clear();
+    m_reports.clear();
+    m_keys.clear();
     endResetModel();
 }
 
-QVariant ProcessLogModelPrivate::sizeToString(int size) const
+const batch::FileReport &ProcessLogModel::report(int row) const
 {
-    double fSize = size;
-    QString unit = "byte";
-    if(size > 1024*1024) {
-        fSize = size/(1024.0*1024.0);
-        unit = "MB";
-    }
-    if(size > 1024) {
-        fSize = size/1024.0;
-        unit = "KB";
-    }
-    return QString("%1 %2").arg(fSize, 0, 'f', 2).arg(unit);
+    return m_reports.at(row);
 }
 
-void ProcessLogModelPrivate::append(const ProcessLogModelPrivate::ModelData &modelData)
+QString ProcessLogModel::statusText(batch::Status status)
 {
-    Q_Q(ProcessLogModel);
-    QMutexLocker locker(&mtxModel);
-    q->beginInsertRows(QModelIndex(), model.size(), model.size());
-    model.push_back(modelData);
-    q->endInsertRows();
+    switch (status) {
+    case batch::Status::Recompressed:
+        return QStringLiteral("DONE");
+    case batch::Status::Copied:
+        return QStringLiteral("COPY");
+    case batch::Status::Failed:
+        break;
+    }
+    return QStringLiteral("ERR");
 }
 
-QVariant ProcessLogModelPrivate::dataDisplay(const QModelIndex &index) const
+QString ProcessLogModel::sizeToString(std::uintmax_t size)
 {
-    auto &data = model.at(index.row());
-    switch (Sections(index.column())) {
-    case Sections::File:
-        return data.fileName;
-    case Sections::Quality:
-        if(data.quality)
-            return QString::number(data.quality);
-        else
-            return QVariant{};
-    case Sections::InSize:
-        if(data.insize)
-            return sizeToString(data.insize);
-        else
-            return QVariant{};
-    case Sections::OutSize:
-        if(data.insize)
-            return sizeToString(data.outsize);
-        else
-            return QVariant{};
-    case Sections::Ratio:
-        if(data.insize != 0 && data.outsize != 0)
-            return QString::number(100*data.outsize/data.insize)+"%";
-        else
-            return QVariant{};
-    default:
-        return QVariant{};
-
-    }
+    constexpr std::uintmax_t KiB = 1024;
+    constexpr std::uintmax_t MiB = 1024 * KiB;
+    // The unit is chosen after rounding: 1 MiB - 1 byte reads "1.00 MB", not "1024.00 KB".
+    const double kb = static_cast<double>(size) / static_cast<double>(KiB);
+    if(size >= MiB || (size >= KiB && QString::number(kb, 'f', 2).toDouble() >= 1024.0))
+        return QString("%1 MB").arg(static_cast<double>(size) / static_cast<double>(MiB), 0, 'f', 2);
+    if(size >= KiB)
+        return QString("%1 KB").arg(kb, 0, 'f', 2);
+    return QString("%1 bytes").arg(size);
 }

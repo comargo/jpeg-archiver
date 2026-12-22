@@ -2,26 +2,36 @@
 #include "processlogmodel.h"
 #include "ui_maindialog.h"
 
-#include <recompressor.h>
+#include "pathconv.h"
+
+#include <file_processor.h>
+#include <scanner.h>
 
 #include <QFileDialog>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QDir>
-#include <QThread>
 #include <QMessageBox>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentMap>
 
-#include <span>
+#include <algorithm>
+#include <filesystem>
+#include <functional>
+#include <system_error>
+#include <utility>
+
+namespace batch = jpeg_archiver::batch;
 
 static const QString LAST_OPEN_DIRECTORY(QStringLiteral("LastOpenDirectory"));
 static const QString LAST_SAVE_DIRECTORY(QStringLiteral("LastSaveDirectory"));
+static const QString OVERWRITE(QStringLiteral("Overwrite"));
 
 MainDialog::MainDialog(QWidget *parent) :
     QDialog(parent),
     ui(new Ui::MainDialog)
 {
+    Q_INIT_RESOURCE(jpeg_archiver);  // the icons live in a static library
     ui->setupUi(this);
     ui->qualityComboBox->addItem(tr("Low"), QVariant::fromValue(Config::Quality::Low));
     ui->qualityComboBox->addItem(tr("Medium"), QVariant::fromValue(Config::Quality::Medium));
@@ -36,7 +46,6 @@ MainDialog::MainDialog(QWidget *parent) :
     connect(ui->btnInputDirBrowse, &QPushButton::clicked, this, [this]{onDirBrowse(ui->inputLineEdit, tr("Select input directory"), &m_lastOpenDir);});
     connect(ui->btnOutputFileBrowse, &QPushButton::clicked, this, &MainDialog::onSaveFileBrowse);
     connect(ui->btnOutputDirBrowse, &QPushButton::clicked, this, [this]{onDirBrowse(ui->outputLineEdit, tr("Select output directory"), &m_lastSaveDir);});
-    connect(ui->btnExtraOptions, &QPushButton::clicked, this, &MainDialog::onExtraOptions);
 
     connect(ui->buttonBox, &QDialogButtonBox::accepted, this, &MainDialog::processFiles);
 
@@ -50,39 +59,72 @@ MainDialog::MainDialog(QWidget *parent) :
     m_lastSaveDir = QDir(QStandardPaths::writableLocation(QStandardPaths::StandardLocation::PicturesLocation)).filePath("Compressed");
     m_lastSaveDir = settings.value(LAST_SAVE_DIRECTORY, m_lastSaveDir).toString();
 
+    m_config.setOverwrite(settings.value(OVERWRITE, false).toBool());
+
     fromConfig();
 
     m_logModel = new ProcessLogModel(this);
     ui->logView->setModel(m_logModel);
 
-    m_futureWatcher = new QFutureWatcher<void>(this);
+    m_futureWatcher = new QFutureWatcher<batch::FileReport>(this);
+    connect(m_futureWatcher, &QFutureWatcherBase::resultReadyAt, this, &MainDialog::onResultReady);
     connect(m_futureWatcher, &QFutureWatcherBase::finished, this, &MainDialog::onProcessFinished);
     connect(m_futureWatcher, &QFutureWatcherBase::progressRangeChanged, ui->progressBar, &QProgressBar::setRange);
     connect(m_futureWatcher, &QFutureWatcherBase::progressValueChanged, ui->progressBar, &QProgressBar::setValue);
-    // connect(m_thread, &ProcessControllerThread::skipped, m_logModel, &ProcessLogModel::appendError);
-    // connect(m_thread, &ProcessControllerThread::processed, m_logModel, &ProcessLogModel::appendSuccess);
 }
 
 MainDialog::~MainDialog()
 {
+    // The workers do not touch the dialog, but stop them before the watcher goes.
+    m_futureWatcher->cancel();
+    m_futureWatcher->waitForFinished();
     QSettings settings;
     settings.setValue(LAST_OPEN_DIRECTORY, m_lastOpenDir);
     settings.setValue(LAST_SAVE_DIRECTORY, m_lastSaveDir);
+    settings.setValue(OVERWRITE, ui->overwriteCheckBox->isChecked());
     delete ui;
+}
+
+bool MainDialog::isProcessing() const
+{
+    return m_processing;
+}
+
+void MainDialog::showMessage(const QString &text)
+{
+    QMessageBox::warning(this, QString(), text);
+}
+
+bool MainDialog::confirmInterrupt()
+{
+    return QMessageBox::warning(this, QString(), tr("Do you really want to interrupt?"),
+                                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
 }
 
 void MainDialog::done(int r)
 {
-    if(!m_futureWatcher->isRunning())
+    if(!m_processing)
         return QDialog::done(r);
+    if(m_closing || m_confirming)
+        return;  // already waiting for the workers, or asking
 
-    auto doInterrupt = QMessageBox::warning(this, QString(), tr("Do you really want to interrupt?"), QMessageBox::Yes|QMessageBox::No, QMessageBox::No);
-    if(doInterrupt == QMessageBox::Yes) {
-        connect(m_futureWatcher, &QFutureWatcherBase::finished, this, &QDialog::reject);
-        ui->progressBar->setFormat("Finishing...");
+    m_confirming = true;
+    const bool interrupt = confirmInterrupt();
+    m_confirming = false;
+    // The box runs a nested event loop: the run may have finished meanwhile,
+    // and no further `finished` will come.
+    if(!m_processing) {
+        if(interrupt)
+            QDialog::done(r);
+        return;
+    }
+    if(interrupt) {
+        // Close from onProcessFinished(); waiting here would block the
+        // main thread that delivers the results.
+        m_closing = true;
+        m_closeCode = r;
+        ui->progressBar->setFormat(tr("Finishing..."));
         m_futureWatcher->cancel();
-        if(!m_futureWatcher->isRunning())
-            return QDialog::done(r);
     }
 }
 
@@ -90,12 +132,14 @@ void MainDialog::fromConfig()
 {
     ui->qualityComboBox->setCurrentIndex(ui->qualityComboBox->findData(QVariant::fromValue(m_config.quality())));
     ui->stripMetadataCheckBox->setChecked(m_config.strip());
+    ui->overwriteCheckBox->setChecked(m_config.overwrite());
 }
 
 void MainDialog::toConfig()
 {
     m_config.setQuality(ui->qualityComboBox->currentData().value<Config::Quality>());
     m_config.setStrip(ui->stripMetadataCheckBox->checkState() == Qt::CheckState::Checked);
+    m_config.setOverwrite(ui->overwriteCheckBox->isChecked());
 }
 
 void MainDialog::enableControls(bool enable)
@@ -118,120 +162,15 @@ void MainDialog::enableControls(bool enable)
 
     QWidgetList widgets{};
     widgets.append(getWidgetsFromLayoutItem(ui->formLayout));
-    widgets.append(ui->btnExtraOptions);
     widgets.append(ui->buttonBox->button(QDialogButtonBox::Ok));
 
     std::for_each(widgets.begin(), widgets.end(), std::bind(&QWidget::setEnabled, std::placeholders::_1, enable));
     ui->progressBar->setDisabled(enable);
 }
 
-QList<MainDialog::ProcessEntry> MainDialog::scanDirs(const QString &relativePath) const
-{
-    if(relativePath.isEmpty()) {
-        // Check if file name provided filename
-        QFileInfo inputFileInfo(QDir::fromNativeSeparators(ui->inputLineEdit->text()));
-        if(inputFileInfo.isFile()) {
-            auto outPath = QDir::fromNativeSeparators(ui->inputLineEdit->text());
-            if(QFileInfo(outPath).isDir()) {
-                outPath = QDir(outPath).absoluteFilePath(inputFileInfo.fileName());
-            }
-            return {{inputFileInfo.absoluteFilePath(), outPath}};
-        }
-    }
-    QDir workInDir{QDir(QDir::fromNativeSeparators(ui->inputLineEdit->text())).absoluteFilePath(relativePath)};
-    QDir workOutDir{QDir(QDir::fromNativeSeparators(ui->outputLineEdit->text())).absoluteFilePath(relativePath)};
-    QList<MainDialog::ProcessEntry> output;
-    auto pathTransformer =
-        [&workInDir,
-         &workOutDir](const QString &path) -> MainDialog::ProcessEntry {
-        return {workInDir.absoluteFilePath(path),
-                workOutDir.absoluteFilePath(path)};
-    };
-
-    auto pathList = workInDir.entryList({"*.jpg", "*.jpeg", "*.JPG"},
-                                        QDir::Files | QDir::Readable);
-    std::transform(pathList.cbegin(), pathList.cend(),
-                   std::back_inserter(output), pathTransformer);
-    auto dirList =
-        workInDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-    for(const auto &subdir : dirList) {
-        output.append(scanDirs(QDir(relativePath).filePath(subdir)));
-    }
-
-    return output;
-}
-
-bool MainDialog::processFile(const QString &inPath, const QString &outPath,
-                             int &quality, int &inSize, int &outSize,
-                             QString &errorString) const {
-    try {
-    if (QFile::exists(outPath) && !m_config.overwrite()) {
-            errorString = tr("File already exists");
-        return false;
-    }
-
-    // Steps to do
-    // 1) Read file
-    QFile inputJpeg{inPath};
-    if (!inputJpeg.open(QFile::ReadOnly)) { // TODO: Log the error
-        errorString = inputJpeg.errorString();
-        return false;
-    }
-    QByteArray inputBuffer = inputJpeg.readAll();
-    const std::span<const unsigned char> input(reinterpret_cast<const unsigned char *>(inputBuffer.constData()),
-                                               static_cast<size_t>(inputBuffer.size()));
-    const auto result = jpeg_archiver::core::recompress(input, m_config.options());
-    if (!result) {
-        errorString = QString::fromStdString(result.error().message);
-        return false;
-    }
-    // Every outcome but Recompressed keeps the input: copy it, or report why not.
-    QByteArray outputBuffer = inputBuffer;
-    quality = 0;
-    switch (result->outcome) {
-    case jpeg_archiver::core::Outcome::Recompressed:
-        quality = result->quality;
-        outputBuffer = QByteArray(reinterpret_cast<const char *>(result->data.data()),
-                                  static_cast<qsizetype>(result->data.size()));
-        break;
-    case jpeg_archiver::core::Outcome::AlreadyProcessed:
-        errorString = tr("File already processed");
-        break;
-    case jpeg_archiver::core::Outcome::NoGain:
-        errorString = tr("Recompression would not make the file smaller");
-        break;
-    case jpeg_archiver::core::Outcome::Unsupported:
-        errorString = tr("Unsupported image");
-        break;
-    }
-    if (result->outcome != jpeg_archiver::core::Outcome::Recompressed && !m_config.copy())
-        return false;
-    errorString.clear();
-    if (!QFileInfo(outPath).dir().exists()) {
-        QFileInfo(outPath).dir().mkpath(".");
-    }
-    QFile outputJpeg(outPath);
-    if (!outputJpeg.open(QFile::WriteOnly)) {
-        errorString = outputJpeg.errorString();
-        return false;
-    }
-    if (outputJpeg.write(outputBuffer) != outputBuffer.size() || !outputJpeg.flush()) {
-        errorString = outputJpeg.errorString();
-        return false;
-    }
-    inSize = static_cast<int>(inputBuffer.size());
-    outSize = static_cast<int>(outputBuffer.size());
-
-    return true;
-    } catch (const std::exception &ex) {
-        errorString = ex.what();
-        return false;
-    }
-}
-
 void MainDialog::onOpenFileBrowse()
 {
-    QString file = QFileDialog::getOpenFileName(this, QString(), m_lastOpenDir, "JPEG files (*.jpg)");
+    QString file = QFileDialog::getOpenFileName(this, QString(), m_lastOpenDir, "JPEG files (*.jpg *.jpeg *.JPG *.JPEG)");
     if(file.isNull())
         return;
     QFileInfo fileInfo{file};
@@ -257,44 +196,95 @@ void MainDialog::onDirBrowse(QLineEdit *lineEdit, const QString &caption, QStrin
     *pDir = selectedDir;
 }
 
-void MainDialog::onExtraOptions()
-{
-    toConfig();
-//    ExtraOptionsDialog dlg(this);
-//    dlg.setConfig(m_config);
-//    if(dlg.exec() != QDialog::Accepted)
-//        return;
-//    m_config = dlg.config();
-    fromConfig();
-}
-
 void MainDialog::processFiles()
 {
-    if(m_futureWatcher->isRunning()) {
-        Q_ASSERT(!m_futureWatcher->isRunning());
+    if(m_processing)
+        return;
+    toConfig();
+    // A refused attempt must not leave the previous run's rows looking like its result.
+    m_logModel->clear();
+
+    const QString inText = ui->inputLineEdit->text().trimmed();
+    const QString outText = ui->outputLineEdit->text().trimmed();
+    if(inText.isEmpty()) {
+        showMessage(tr("Specify the input file or directory."));
         return;
     }
-    toConfig();
-    enableControls(false);
-    auto files = scanDirs({});
-    m_logModel->clear();
-    m_futureWatcher->setFuture(QtConcurrent::map(files, [this](const MainDialog::ProcessEntry &entry) {
-        int quality = 0, inSize = 0, outSize = 0;
-        QString errorString;
-        if(processFile(entry.inPath, entry.outPath, quality, inSize, outSize,
-                        errorString)) {
-            m_logModel->appendSuccess(entry.inPath, quality, inSize, outSize);
-        }
-        else {
-            m_logModel->appendError(entry.inPath, errorString);
-        }
-    }));
-    while(m_futureWatcher->isRunning()) {
-        qApp->processEvents();
+    if(outText.isEmpty()) {
+        showMessage(tr("Specify the output file or directory."));
+        return;
     }
+
+    batch::ScanResult scan;
+    try {
+        const std::filesystem::path input = toPath(inText);
+        std::error_code ec;
+        if(!std::filesystem::exists(input, ec)) {
+            showMessage(ec && ec != std::errc::no_such_file_or_directory && ec != std::errc::not_a_directory
+                            ? tr("Cannot access the input: %1").arg(messageToQString(ec.message()))
+                            : tr("The input does not exist: %1").arg(inText));
+            return;
+        }
+        scan = batch::scan(input, toPath(outText));
+    }
+    catch(const std::exception &e) {
+        showMessage(messageToQString(e.what()));
+        return;
+    }
+
+    if(scan.jobs.empty()) {
+        QStringList lines;
+        for(const batch::ScanError &e : scan.errors)
+            lines << QStringLiteral("%1: %2").arg(toQString(e.path), messageToQString(e.message));
+        showMessage(lines.isEmpty() ? tr("No JPEG files found.") : lines.join('\n'));
+        return;
+    }
+
+    if(!m_config.overwrite()) {
+        for(const batch::Job &job : scan.jobs) {
+            std::error_code ec;
+            if(job.input.lexically_normal() == job.output.lexically_normal()
+               || std::filesystem::equivalent(job.input, job.output, ec)) {
+                showMessage(tr("The input and the output are the same. Choose another output or enable \"Overwrite existing files\"."));
+                return;
+            }
+        }
+    }
+
+    // Scan errors with jobs left: list them as failed entries and go on.
+    for(const batch::ScanError &e : scan.errors) {
+        batch::FileReport r;
+        r.input = e.path;
+        r.status = batch::Status::Failed;
+        r.message = e.message;
+        m_logModel->append(r);
+    }
+
+    m_firstJobKey = static_cast<int>(scan.errors.size());
+    m_processing = true;
+    m_closing = false;
+    enableControls(false);
+    ui->progressBar->setFormat(QStringLiteral("%v/%m"));
+    const batch::BatchOptions options = m_config.options();
+    // processFile() runs on worker threads and must not touch the UI or the model.
+    m_futureWatcher->setFuture(QtConcurrent::mapped(std::move(scan.jobs), [options](const batch::Job &job) {
+        return batch::processFile(job, options);
+    }));
+}
+
+void MainDialog::onResultReady(int index)
+{
+    // Results arrive in completion order; the key puts them in scan order.
+    m_logModel->insertOrdered(m_firstJobKey + index, m_futureWatcher->resultAt(index));
 }
 
 void MainDialog::onProcessFinished()
 {
+    m_processing = false;
     enableControls(true);
+    emit processingFinished();
+    if(m_closing) {
+        m_closing = false;
+        QDialog::done(m_closeCode);
+    }
 }
