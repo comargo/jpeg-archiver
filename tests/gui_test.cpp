@@ -877,13 +877,16 @@ TEST_F(GuiTest, CloseDuringScanIgnoresTheResult)
     EXPECT_TRUE(d.messages.isEmpty());
     EXPECT_TRUE(child<QLineEdit>(d, "inputLineEdit")->isEnabled());
 
-    // A refusal from an abandoned scan is not shown either.
-    d.gate = std::make_shared<ScanGate>();
+    // A refusal from an abandoned scan is not shown either, even when the
+    // scan has already ended and its `finished` is queued (the stop then
+    // comes too late to keep the refusal from being made).
+    d.gate.reset();
     fill(d, root / "missing", root / "out");
     d.show();
     start(d);
+    MainDialog::workerPool()->waitForDone(); // no processEvents: `finished` stays queued
+    ASSERT_EQ(d.state(), MainDialog::State::Scanning);
     d.close();
-    d.gate->release();
     drainWorkers();
     EXPECT_TRUE(d.messages.isEmpty());
     EXPECT_FALSE(d.isVisible());

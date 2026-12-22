@@ -51,6 +51,15 @@ MainDialog::ScanOutcome MainDialog::scanInput(
 {
     using Refusal = ScanOutcome::Refusal;
     ScanOutcome outcome;
+    // An abandoned scan touches the input no more: it may be on a stalled drive.
+    // Nobody takes this result, but never hand back jobs that skipped a check.
+    const auto stopped = [&outcome] {
+        outcome.scan = {};
+        outcome.scan.stopped = true;
+        return outcome;
+    };
+    if (stop.stop_requested())
+        return stopped(); // abandoned while queued or held
     try {
         std::error_code ec;
         if (!std::filesystem::exists(input, ec)) {
@@ -66,13 +75,8 @@ MainDialog::ScanOutcome MainDialog::scanInput(
         outcome.scan = batch::scan(input, output, stop);
         if (!overwrite) {
             for (const batch::Job &job : outcome.scan.jobs) {
-                if (stop.stop_requested()) {
-                    // Abandoned: nobody takes the result, but never hand
-                    // back jobs that skipped this check.
-                    outcome.scan = {};
-                    outcome.scan.stopped = true;
-                    return outcome;
-                }
+                if (stop.stop_requested())
+                    return stopped();
                 if (job.input.lexically_normal() == job.output.lexically_normal()
                     || std::filesystem::equivalent(job.input, job.output, ec)) {
                     outcome.refusal = Refusal::SameFile;

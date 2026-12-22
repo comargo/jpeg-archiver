@@ -108,8 +108,9 @@ protected slots:
 private:
     struct ScanOutcome;
     // Runs on a worker thread: the input checks, scan() and the "input is its
-    // own output" check, which end early once `stop` is requested. Touches
-    // neither the dialog nor the model.
+    // own output" check. Once `stop` is requested it does not touch the input
+    // any more and returns a stopped result. Touches neither the dialog nor
+    // the model.
     static ScanOutcome scanInput(
         const std::filesystem::path &input, const std::filesystem::path &output, bool overwrite,
         const std::stop_token &stop) noexcept;

@@ -54,6 +54,8 @@ public:
             return;
         std::error_code ec;
         const fs::path canonical = fs::canonical(dir, ec);
+        if (stopped())
+            return; // do not start another call that may block
         if (ec) {
             addError(dir, ec);
             return;
