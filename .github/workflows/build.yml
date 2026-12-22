@@ -1,0 +1,63 @@
+name: Build
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build qt6-base-dev libgl-dev libjpeg-turbo8-dev imagemagick
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Smoke test CLI
+        run: |
+          cli=build/jpeg-archiver-cli/jpeg-archiver-cli
+          convert -size 640x480 plasma:fractal -quality 95 in.jpg
+          "$cli" in.jpg out.jpg 2>&1 | tee first.log
+          grep -q '^DONE ' first.log
+          # A second pass must recognise the "processed" marker and not recompress.
+          "$cli" out.jpg out2.jpg 2>&1 | tee second.log
+          grep -q '^COPY ' second.log
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          cache: true
+
+      # libjpeg-turbo is downloaded and built by jpeg-recompress/FindJpegTurbo.cmake.
+      - name: Configure
+        run: cmake -S . -B build
+
+      - name: Build
+        run: cmake --build build --config Release

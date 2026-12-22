@@ -1,0 +1,42 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `jpeg-archiver-cli in.jpg out.jpg`
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - GUI (jpeg-archiver)
+        - CLI (jpeg-archiver-cli)
+        - Library (jpeg-recompress)
+        - Build
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      placeholder: e.g. Windows 11, Ubuntu 24.04, Qt 6.8
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output or logs
+      description: CLI output or the GUI error message. If the problem depends on a particular image, attach it if you can.
+      render: text
