@@ -14,14 +14,71 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QtConcurrent/QtConcurrentMap>
+#include <QtConcurrent/QtConcurrentRun>
 
-#include <algorithm>
+#include <exception>
 #include <filesystem>
 #include <functional>
+#include <string>
 #include <system_error>
 #include <utility>
 
 namespace batch = jpeg_archiver::batch;
+
+// What the scan thread hands back: the jobs, or why the run must not start.
+// Plain data: the messages are put together on the main thread.
+struct MainDialog::ScanOutcome
+{
+    enum class Refusal {
+        None,
+        InputMissing,
+        InputInaccessible, // `message`: the error code's text
+        Failed,            // `message`: an exception's what()
+        SameFile,          // a job's input is its output without overwrite
+    };
+    batch::ScanResult scan;
+    Refusal refusal = Refusal::None;
+    std::string message;
+};
+
+// Every step here may block on a slow drive, so none of it runs on the main thread.
+MainDialog::ScanOutcome MainDialog::scanInput(
+    const std::filesystem::path &input, const std::filesystem::path &output, bool overwrite) noexcept
+{
+    using Refusal = ScanOutcome::Refusal;
+    ScanOutcome outcome;
+    try {
+        std::error_code ec;
+        if (!std::filesystem::exists(input, ec)) {
+            if (ec && ec != std::errc::no_such_file_or_directory
+                && ec != std::errc::not_a_directory) {
+                outcome.refusal = Refusal::InputInaccessible;
+                outcome.message = ec.message();
+            } else {
+                outcome.refusal = Refusal::InputMissing;
+            }
+            return outcome;
+        }
+        outcome.scan = batch::scan(input, output);
+        if (!overwrite) {
+            for (const batch::Job &job : outcome.scan.jobs) {
+                if (job.input.lexically_normal() == job.output.lexically_normal()
+                    || std::filesystem::equivalent(job.input, job.output, ec)) {
+                    outcome.refusal = Refusal::SameFile;
+                    return outcome;
+                }
+            }
+        }
+    } catch (const std::exception &e) {
+        outcome = {};
+        outcome.refusal = Refusal::Failed;
+        try {
+            outcome.message = e.what();
+        } catch (...) { // NOLINT(bugprone-empty-catch): out of memory; the refusal stands
+        }
+    }
+    return outcome;
+}
 
 static constexpr QLatin1StringView LAST_OPEN_DIRECTORY("LastOpenDirectory");
 static constexpr QLatin1StringView LAST_SAVE_DIRECTORY("LastSaveDirectory");
@@ -86,7 +143,9 @@ MainDialog::MainDialog(QWidget *parent)
 
 MainDialog::~MainDialog()
 {
-    // The workers do not touch the dialog, but stop them before the watcher goes.
+    // A scan still going is not waited for: it touches nothing of the dialog
+    // and its watcher goes with the dialog. The processing workers do not
+    // touch the dialog either, but stop them before the watcher goes.
     m_futureWatcher->cancel();
     m_futureWatcher->waitForFinished();
     QSettings settings;
@@ -96,9 +155,14 @@ MainDialog::~MainDialog()
     delete ui;
 }
 
-bool MainDialog::isProcessing() const
+MainDialog::State MainDialog::state() const
 {
-    return m_processing;
+    return m_state;
+}
+
+bool MainDialog::isRunning() const
+{
+    return m_state != State::Idle;
 }
 
 void MainDialog::showMessage(const QString &text)
@@ -114,10 +178,22 @@ bool MainDialog::confirmInterrupt()
            == QMessageBox::Yes;
 }
 
+std::function<void()> MainDialog::scanHook() const
+{
+    return {};
+}
+
 void MainDialog::done(int r)
 {
-    if (!m_processing)
+    if (m_state == State::Idle)
         return QDialog::done(r);
+    if (m_state == State::Scanning) {
+        abandonScan();
+        // Close before telling anyone: a runFinished handler may start a run.
+        QDialog::done(r);
+        emit runFinished();
+        return;
+    }
     if (m_closing || m_confirming)
         return; // already waiting for the workers, or asking
 
@@ -125,10 +201,11 @@ void MainDialog::done(int r)
     const bool interrupt = confirmInterrupt();
     m_confirming = false;
     // The box runs a nested event loop: the run may have finished meanwhile,
-    // and no further `finished` will come.
-    if (!m_processing) {
+    // and no further `finished` will come; a runFinished handler may even
+    // have started a new run, which is then abandoned like any scan.
+    if (m_state != State::Processing) {
         if (interrupt)
-            QDialog::done(r);
+            done(r);
         return;
     }
     if (interrupt) {
@@ -215,7 +292,7 @@ void MainDialog::onDirBrowse(QLineEdit *lineEdit, const QString &caption, QStrin
 
 void MainDialog::processFiles()
 {
-    if (m_processing)
+    if (m_state != State::Idle)
         return;
     toConfig();
     // A refused attempt must not leave the previous run's rows looking like its result.
@@ -232,46 +309,93 @@ void MainDialog::processFiles()
         return;
     }
 
-    batch::ScanResult scan;
+    std::filesystem::path input;
+    std::filesystem::path output;
     try {
-        const std::filesystem::path input = toPath(inText);
-        std::error_code ec;
-        if (!std::filesystem::exists(input, ec)) {
-            showMessage(
-                ec && ec != std::errc::no_such_file_or_directory && ec != std::errc::not_a_directory
-                    ? tr("Cannot access the input: %1").arg(messageToQString(ec.message()))
-                    : tr("The input does not exist: %1").arg(inText));
-            return;
-        }
-        scan = batch::scan(input, toPath(outText));
+        input = toPath(inText);
+        output = toPath(outText);
     } catch (const std::exception &e) {
         showMessage(messageToQString(e.what()));
         return;
     }
 
-    if (scan.jobs.empty()) {
+    m_inputText = inText;
+    m_state = State::Scanning;
+    m_closing = false;
+    enableControls(false);
+    ui->progressBar->setRange(0, 0); // busy: the number of files is not known yet
+    ui->progressBar->setFormat(tr("Scanning..."));
+
+    m_scanWatcher = new QFutureWatcher<ScanOutcome>(this);
+    connect(m_scanWatcher, &QFutureWatcherBase::finished, this, &MainDialog::onScanFinished);
+    m_scanWatcher->setFuture(
+        QtConcurrent::run([input = std::move(input), output = std::move(output),
+                           overwrite = m_config.overwrite(), hook = scanHook()] {
+            if (hook)
+                hook();
+            return scanInput(input, output, overwrite);
+        }));
+}
+
+void MainDialog::onScanFinished()
+{
+    // Only the current scan's watcher is connected; an abandoned one is gone.
+    Q_ASSERT(m_state == State::Scanning && m_scanWatcher != nullptr);
+    // Take, not copy: the job list may be huge.
+    ScanOutcome outcome = m_scanWatcher->future().takeResult();
+    m_scanWatcher->deleteLater();
+    m_scanWatcher = nullptr;
+
+    using Refusal = ScanOutcome::Refusal;
+    QString refusal;
+    switch (outcome.refusal) {
+    case Refusal::None:
+        break;
+    case Refusal::InputMissing:
+        refusal = tr("The input does not exist: %1").arg(m_inputText);
+        break;
+    case Refusal::InputInaccessible:
+        refusal = tr("Cannot access the input: %1").arg(messageToQString(outcome.message));
+        break;
+    case Refusal::Failed:
+        refusal = outcome.message.empty() ? tr("The scan failed.")
+                                          : messageToQString(outcome.message);
+        break;
+    case Refusal::SameFile:
+        refusal = tr(
+            "The input and the output are the same. Choose another output or enable "
+            "\"Overwrite existing files\".");
+        break;
+    }
+    if (refusal.isEmpty() && outcome.scan.jobs.empty()) {
         QStringList lines;
-        for (const batch::ScanError &e : scan.errors)
+        for (const batch::ScanError &e : outcome.scan.errors)
             lines << QStringLiteral("%1: %2").arg(toQString(e.path), messageToQString(e.message));
-        showMessage(lines.isEmpty() ? tr("No JPEG files found.") : lines.join('\n'));
+        refusal = lines.isEmpty() ? tr("No JPEG files found.") : lines.join('\n');
+    }
+    if (!refusal.isEmpty()) {
+        // Back to Idle before the message: its box runs an event loop.
+        endRun();
+        showMessage(refusal);
         return;
     }
+    startProcessing(outcome);
+}
 
-    if (!m_config.overwrite()) {
-        for (const batch::Job &job : scan.jobs) {
-            std::error_code ec;
-            if (job.input.lexically_normal() == job.output.lexically_normal()
-                || std::filesystem::equivalent(job.input, job.output, ec)) {
-                showMessage(
-                    tr("The input and the output are the same. Choose another output or enable "
-                       "\"Overwrite existing files\"."));
-                return;
-            }
-        }
-    }
+void MainDialog::abandonScan()
+{
+    Q_ASSERT(m_state == State::Scanning);
+    // Disconnect first: a `finished` already queued must not arrive.
+    m_scanWatcher->disconnect(this);
+    m_scanWatcher->deleteLater();
+    m_scanWatcher = nullptr;
+    leaveRun();
+}
 
+void MainDialog::startProcessing(ScanOutcome &outcome)
+{
     // Scan errors with jobs left: list them as failed entries and go on.
-    for (const batch::ScanError &e : scan.errors) {
+    for (const batch::ScanError &e : outcome.scan.errors) {
         batch::FileReport r;
         r.input = e.path;
         r.status = batch::Status::Failed;
@@ -279,17 +403,16 @@ void MainDialog::processFiles()
         m_logModel->append(r);
     }
 
-    m_firstJobKey = static_cast<int>(scan.errors.size());
-    m_processing = true;
-    m_closing = false;
-    enableControls(false);
+    m_firstJobKey = static_cast<int>(outcome.scan.errors.size());
+    m_state = State::Processing;
     ui->progressBar->setFormat(QStringLiteral("%v/%m"));
     const batch::BatchOptions options = m_config.options();
     // processFile() runs on worker threads and must not touch the UI or the model.
     m_futureWatcher->setFuture(
-        QtConcurrent::mapped(std::move(scan.jobs), [options](const batch::Job &job) {
+        QtConcurrent::mapped(std::move(outcome.scan.jobs), [options](const batch::Job &job) {
             return batch::processFile(job, options);
         }));
+    emit processingStarted();
 }
 
 void MainDialog::onResultReady(int index)
@@ -300,11 +423,29 @@ void MainDialog::onResultReady(int index)
 
 void MainDialog::onProcessFinished()
 {
-    m_processing = false;
-    enableControls(true);
-    emit processingFinished();
+    leaveRun();
+    // Close before telling anyone: a runFinished handler may start a run,
+    // which resets m_closing.
     if (m_closing) {
         m_closing = false;
         QDialog::done(m_closeCode);
     }
+    emit runFinished();
+}
+
+void MainDialog::endRun()
+{
+    leaveRun();
+    emit runFinished();
+}
+
+void MainDialog::leaveRun()
+{
+    m_state = State::Idle;
+    if (ui->progressBar->maximum() == 0) { // still busy: no processing started
+        ui->progressBar->setRange(0, 1);
+        ui->progressBar->setValue(0);
+        ui->progressBar->setFormat(QStringLiteral("%v/%m"));
+    }
+    enableControls(true);
 }

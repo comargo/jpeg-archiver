@@ -13,6 +13,7 @@
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
@@ -21,9 +22,14 @@
 #include <QThread>
 #include <QThreadPool>
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -43,6 +49,35 @@ bool waitUntil(const std::function<bool()> &condition, int timeoutMs = 30000)
     return condition();
 }
 
+// Holds a scan on its worker thread until released (or until a timeout, so
+// that a broken implementation fails instead of hanging).
+class ScanGate
+{
+public:
+    static constexpr auto timeout = std::chrono::seconds(10);
+    std::atomic<bool> entered = false;
+
+    void wait()
+    {
+        entered = true;
+        std::unique_lock lock(m_mutex);
+        m_cv.wait_for(lock, timeout, [this] { return m_released; });
+    }
+    void release()
+    {
+        {
+            const std::scoped_lock lock(m_mutex);
+            m_released = true;
+        }
+        m_cv.notify_all();
+    }
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+    bool m_released = false;
+};
+
 class TestDialog : public MainDialog
 {
 public:
@@ -50,18 +85,31 @@ public:
     bool interrupt = true;
     int confirmCalls = 0;
     bool finishWhileAsking = false;
-    bool processingOnEntry = false; // isProcessing() when the box opened
-    bool processingOnReturn = true; // isProcessing() when it closed
+    bool processingOnEntry = false; // isRunning() when the box opened
+    bool processingOnReturn = true; // isRunning() when it closed
+    int runsFinished = 0;
+    std::shared_ptr<ScanGate> gate; // set: every scan waits for it
+
+    TestDialog()
+    {
+        connect(this, &MainDialog::runFinished, this, [this] { ++runsFinished; });
+    }
 
 protected:
+    std::function<void()> scanHook() const override
+    {
+        if (!gate)
+            return {};
+        return [g = gate] { g->wait(); };
+    }
     void showMessage(const QString &text) override { messages << text; }
     bool confirmInterrupt() override
     {
         ++confirmCalls;
-        processingOnEntry = isProcessing();
+        processingOnEntry = isRunning();
         if (finishWhileAsking)
-            waitUntil([this] { return !isProcessing(); });
-        processingOnReturn = isProcessing();
+            waitUntil([this] { return !isRunning(); });
+        processingOnReturn = isRunning();
         return interrupt;
     }
 };
@@ -108,7 +156,30 @@ protected:
     void run(TestDialog &d)
     {
         start(d);
-        ASSERT_TRUE(waitUntil([&] { return !d.isProcessing(); }));
+        ASSERT_TRUE(waitUntil([&] { return !d.isRunning(); }));
+    }
+
+    // Starts a run and calls `action` from processingStarted: the scan is
+    // over and no result has been delivered yet.
+    void whenProcessingStarts(TestDialog &d, const std::function<void()> &action)
+    {
+        bool called = false;
+        const auto c = QObject::connect(&d, &MainDialog::processingStarted, &d, [&] {
+            called = true;
+            action();
+        });
+        start(d);
+        const bool ok = waitUntil([&] { return called; });
+        QObject::disconnect(c);
+        ASSERT_TRUE(ok);
+    }
+
+    // Waits for every task of the global pool (abandoned scans included),
+    // then delivers what they posted.
+    static void drainWorkers()
+    {
+        QThreadPool::globalInstance()->waitForDone();
+        QCoreApplication::processEvents();
     }
 
     ProcessLogModel *model(TestDialog &d)
@@ -374,7 +445,7 @@ TEST_F(GuiTest, RefusedAttemptClearsTheLog)
     run(d);
     ASSERT_EQ(model(d)->rowCount(), 1);
     fill(d, root / "missing.jpg", root / "out2.jpg");
-    start(d);
+    run(d);
     EXPECT_EQ(d.messages.size(), 1);
     EXPECT_EQ(model(d)->rowCount(), 0);
 }
@@ -400,25 +471,25 @@ TEST_F(GuiTest, EmptyOrMissingPathsDoNotStart)
     fill(d, {}, root / "out.jpg");
     start(d);
     EXPECT_EQ(d.messages.size(), 1);
-    EXPECT_FALSE(d.isProcessing());
+    EXPECT_FALSE(d.isRunning());
 
     fill(d, in, {});
     start(d);
     EXPECT_EQ(d.messages.size(), 2);
-    EXPECT_FALSE(d.isProcessing());
+    EXPECT_FALSE(d.isRunning());
 
     fill(d, root / "missing.jpg", root / "out.jpg");
-    start(d);
+    run(d);
     EXPECT_EQ(d.messages.size(), 3);
-    EXPECT_FALSE(d.isProcessing());
+    EXPECT_FALSE(d.isRunning());
     EXPECT_FALSE(fs::exists(root / "out.jpg"));
     EXPECT_EQ(model(d)->rowCount(), 0);
 
     fs::create_directories(root / "empty");
     fill(d, root / "empty", root / "out");
-    start(d);
+    run(d);
     EXPECT_EQ(d.messages.size(), 4);
-    EXPECT_FALSE(d.isProcessing());
+    EXPECT_FALSE(d.isRunning());
 }
 
 TEST_F(GuiTest, InPlaceNeedsOverwrite)
@@ -427,16 +498,16 @@ TEST_F(GuiTest, InPlaceNeedsOverwrite)
     const auto before = testutil::readFile(in);
     TestDialog d;
     fill(d, in, in, false);
-    start(d);
+    run(d);
     EXPECT_EQ(d.messages.size(), 1);
-    EXPECT_FALSE(d.isProcessing());
+    EXPECT_FALSE(d.isRunning());
     EXPECT_EQ(testutil::readFile(in), before);
 
     // The same file reached through an output directory.
     fill(d, in, root, false);
-    start(d);
+    run(d);
     EXPECT_EQ(d.messages.size(), 2);
-    EXPECT_FALSE(d.isProcessing());
+    EXPECT_FALSE(d.isRunning());
 
     // The same file under another name: not lexically equal, so only
     // equivalent() sees it.
@@ -444,9 +515,9 @@ TEST_F(GuiTest, InPlaceNeedsOverwrite)
     fs::create_hard_link(in, root / "link.jpg", ec);
     if (!ec) {
         fill(d, in, root / "link.jpg", false);
-        start(d);
+        run(d);
         EXPECT_EQ(d.messages.size(), 3);
-        EXPECT_FALSE(d.isProcessing());
+        EXPECT_FALSE(d.isRunning());
         fs::remove(root / "link.jpg");
     }
 
@@ -501,13 +572,16 @@ TEST_F(GuiTest, CloseDuringWorkCancelsAndClosesCleanly)
         TestDialog d;
         fill(d, root / "in", root / "out");
         d.show();
-        start(d);
-        ASSERT_TRUE(d.isProcessing());
-        d.close();
+        bool visibleAtRunFinished = true;
+        QObject::connect(&d, &MainDialog::runFinished, &d, [&] {
+            visibleAtRunFinished = d.isVisible();
+        });
+        whenProcessingStarts(d, [&] { d.close(); });
         EXPECT_EQ(d.confirmCalls, 1);
         // Closing waits for the workers: still visible right now.
         EXPECT_TRUE(d.isVisible());
-        ASSERT_TRUE(waitUntil([&] { return !d.isProcessing() && !d.isVisible(); }));
+        ASSERT_TRUE(waitUntil([&] { return !d.isRunning() && !d.isVisible(); }));
+        EXPECT_FALSE(visibleAtRunFinished); // closed before runFinished
         EXPECT_LT(model(d)->rowCount(), count);
         std::size_t written = 0;
         if (fs::exists(root / "out"))
@@ -532,13 +606,13 @@ TEST_F(GuiTest, RunFinishesWhileAskingToInterrupt)
     d.finishWhileAsking = true;
     fill(d, root / "in", root / "out");
     d.show();
-    start(d);
-    d.close(); // no events processed since start(): the run is still going
+    // No result delivered yet when processing starts: the run is still going.
+    whenProcessingStarts(d, [&] { d.close(); });
     EXPECT_EQ(d.confirmCalls, 1);
     EXPECT_TRUE(d.processingOnEntry);
     EXPECT_FALSE(d.processingOnReturn);
     EXPECT_FALSE(d.isVisible());
-    EXPECT_FALSE(d.isProcessing());
+    EXPECT_FALSE(d.isRunning());
     EXPECT_EQ(model(d)->rowCount(), 5);
 }
 
@@ -576,12 +650,11 @@ TEST_F(GuiTest, DeclinedInterruptStaysOpenWhenRunFinishes)
     d.finishWhileAsking = true;
     fill(d, root / "in", root / "out");
     d.show();
-    start(d);
-    d.close();
+    whenProcessingStarts(d, [&] { d.close(); });
     EXPECT_EQ(d.confirmCalls, 1);
     EXPECT_TRUE(d.processingOnEntry);
     EXPECT_FALSE(d.processingOnReturn);
-    EXPECT_FALSE(d.isProcessing());
+    EXPECT_FALSE(d.isRunning());
     EXPECT_TRUE(d.isVisible());
 }
 
@@ -593,9 +666,8 @@ TEST_F(GuiTest, DeclinedInterruptKeepsRunning)
     d.interrupt = false;
     fill(d, root / "in", root / "out");
     d.show();
-    start(d);
-    d.close();
-    ASSERT_TRUE(waitUntil([&] { return !d.isProcessing(); }));
+    whenProcessingStarts(d, [&] { d.close(); });
+    ASSERT_TRUE(waitUntil([&] { return !d.isRunning(); }));
     EXPECT_TRUE(d.isVisible());
     EXPECT_EQ(model(d)->rowCount(), 10);
 }
@@ -607,10 +679,137 @@ TEST_F(GuiTest, DestroyingDuringWorkIsSafe)
     {
         TestDialog d;
         fill(d, root / "in", root / "out");
-        start(d);
-        ASSERT_TRUE(d.isProcessing());
+        whenProcessingStarts(d, [] {});
+        ASSERT_EQ(d.state(), MainDialog::State::Processing);
     }
     QCoreApplication::processEvents();
+}
+
+// Issue #12: the scan runs on a worker thread. Start returns at once in the
+// Scanning state with the controls disabled; the run then goes on as before.
+TEST_F(GuiTest, ScanDoesNotBlockStart)
+{
+    makeJpeg(root / "in" / "a.jpg", 128, 1);
+    makeJpeg(root / "in" / "sub" / "b.jpg", 128, 2);
+    TestDialog d;
+    d.gate = std::make_shared<ScanGate>();
+    fill(d, root / "in", root / "out");
+    QElapsedTimer timer;
+    timer.start();
+    start(d);
+    // A scan on the main thread would hold Start until the gate times out.
+    EXPECT_LT(timer.elapsed(), 5000);
+    ASSERT_TRUE(waitUntil([&] { return d.gate->entered.load(); }));
+    // The scan is held, and the dialog keeps handling events meanwhile.
+    for (int i = 0; i < 10; ++i)
+        QCoreApplication::processEvents();
+    EXPECT_EQ(d.state(), MainDialog::State::Scanning);
+    EXPECT_FALSE(child<QDialogButtonBox>(d, "buttonBox")->button(QDialogButtonBox::Ok)->isEnabled());
+    EXPECT_FALSE(child<QLineEdit>(d, "inputLineEdit")->isEnabled());
+    EXPECT_EQ(model(d)->rowCount(), 0);
+    start(d); // the disabled button does nothing
+    d.gate->release();
+    ASSERT_TRUE(waitUntil([&] { return !d.isRunning(); }));
+    EXPECT_EQ(d.runsFinished, 1);
+    EXPECT_TRUE(d.messages.isEmpty());
+    EXPECT_EQ(model(d)->rowCount(), 2);
+    EXPECT_TRUE(fs::exists(root / "out" / "a.jpg"));
+    EXPECT_TRUE(fs::exists(root / "out" / "sub" / "b.jpg"));
+    EXPECT_TRUE(child<QDialogButtonBox>(d, "buttonBox")->button(QDialogButtonBox::Ok)->isEnabled());
+    EXPECT_TRUE(child<QLineEdit>(d, "inputLineEdit")->isEnabled());
+}
+
+// Issue #12: closing while scanning closes at once without asking (nothing is
+// written yet), and the scan's result is ignored: no rows, no files, no
+// message, no processing.
+TEST_F(GuiTest, CloseDuringScanIgnoresTheResult)
+{
+    for (int i = 0; i < 5; ++i)
+        makeJpeg(root / "in" / ("p" + std::to_string(i) + ".jpg"), 64, static_cast<std::uint32_t>(i));
+    TestDialog d;
+    d.gate = std::make_shared<ScanGate>();
+    fill(d, root / "in", root / "out");
+    d.show();
+    bool processingStarted = false;
+    QObject::connect(&d, &MainDialog::processingStarted, &d, [&] { processingStarted = true; });
+    bool visibleAtRunFinished = true;
+    QObject::connect(&d, &MainDialog::runFinished, &d, [&] {
+        visibleAtRunFinished = d.isVisible();
+    });
+    start(d);
+    ASSERT_TRUE(waitUntil([&] { return d.gate->entered.load(); }));
+    ASSERT_EQ(d.state(), MainDialog::State::Scanning);
+    d.close();
+    EXPECT_FALSE(visibleAtRunFinished); // closed before runFinished
+    d.gate->release();
+    EXPECT_EQ(d.confirmCalls, 0);
+    EXPECT_FALSE(d.isVisible());
+    EXPECT_EQ(d.state(), MainDialog::State::Idle);
+    EXPECT_EQ(d.runsFinished, 1);
+    drainWorkers();
+    EXPECT_FALSE(processingStarted);
+    EXPECT_EQ(d.runsFinished, 1);
+    EXPECT_EQ(model(d)->rowCount(), 0);
+    EXPECT_FALSE(fs::exists(root / "out"));
+    EXPECT_TRUE(d.messages.isEmpty());
+    EXPECT_TRUE(child<QLineEdit>(d, "inputLineEdit")->isEnabled());
+
+    // A refusal from an abandoned scan is not shown either.
+    d.gate = std::make_shared<ScanGate>();
+    fill(d, root / "missing", root / "out");
+    d.show();
+    start(d);
+    d.close();
+    d.gate->release();
+    drainWorkers();
+    EXPECT_TRUE(d.messages.isEmpty());
+    EXPECT_FALSE(d.isVisible());
+}
+
+// Issue #12: an abandoned scan's result must not reach a later run, even if it
+// arrives while that run is going.
+TEST_F(GuiTest, AbandonedScanDoesNotReachTheNextRun)
+{
+    makeJpeg(root / "a" / "a.jpg", 64, 1);
+    makeJpeg(root / "b" / "b.jpg", 64, 2);
+    TestDialog d;
+    fill(d, root / "a", root / "outA");
+    d.show();
+    start(d);
+    d.close(); // abandons scan A, whose `finished` may still be queued
+    d.show();
+    fill(d, root / "b", root / "outB");
+    run(d);
+    drainWorkers();
+    EXPECT_FALSE(d.isRunning());
+    EXPECT_TRUE(d.messages.isEmpty());
+    ASSERT_EQ(model(d)->rowCount(), 1);
+    EXPECT_EQ(model(d)->report(0).input, root / "b" / "b.jpg");
+    EXPECT_TRUE(fs::exists(root / "outB" / "b.jpg"));
+    EXPECT_FALSE(fs::exists(root / "outA"));
+}
+
+// Destroying the dialog while scanning neither waits for the scan nor
+// crashes when the scan ends.
+TEST_F(GuiTest, DestroyingDuringScanIsSafe)
+{
+    makeJpeg(root / "in" / "a.jpg");
+    const auto gate = std::make_shared<ScanGate>();
+    QElapsedTimer timer;
+    {
+        TestDialog d;
+        d.gate = gate;
+        fill(d, root / "in", root / "out");
+        start(d);
+        ASSERT_TRUE(waitUntil([&] { return gate->entered.load(); }));
+        ASSERT_EQ(d.state(), MainDialog::State::Scanning);
+        timer.start();
+    }
+    // A destructor waiting for the scan would wait for the gate's timeout.
+    EXPECT_LT(timer.elapsed(), 5000);
+    gate->release();
+    drainWorkers();
+    EXPECT_FALSE(fs::exists(root / "out"));
 }
 
 int main(int argc, char **argv)
