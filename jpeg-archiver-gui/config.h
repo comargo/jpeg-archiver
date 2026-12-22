@@ -4,22 +4,25 @@
 #include <QMetaType>
 #include <QString>
 
-#include <jpeg-recompress.h>
+#include <options.h>
 
-
+// Core options plus the GUI-only settings (overwrite, copy). The quality
+// level and the method together give Options::target.
 class Config
 {
 public:
+    using Quality = jpeg_archiver::core::Quality;
+    using Method = jpeg_archiver::core::Method;
+
     Config();
 
-    operator jpeg_recompress_config_t() const;
-    operator const jpeg_recompress_config_t*() const;
+    const jpeg_archiver::core::Options &options() const;
 
-    jpeg_recompress_quality_t quality() const;
-    void setQuality(jpeg_recompress_quality_t quality);
+    Quality quality() const;
+    void setQuality(Quality quality);
 
-    image_compare_method_t method() const;
-    void setMethod(image_compare_method_t method);
+    Method method() const;
+    void setMethod(Method method);
 
     bool strip() const;
     void setStrip(bool strip);
@@ -36,6 +39,8 @@ public:
     bool progressive() const;
     void setProgressive(bool progressive);
 
+    // Copy the input to the output when it is not recompressed (already
+    // processed, no gain, unsupported); otherwise such a file is an error.
     bool copy() const;
     void setCopy(bool copy);
 
@@ -44,11 +49,12 @@ public:
 
 private:
     bool m_overwrite = false;
-    jpeg_recompress_quality_t m_quality;
-    jpeg_recompress_config_t m_config;
+    bool m_copy = true;
+    Quality m_quality = Quality::Medium;
+    jpeg_archiver::core::Options m_options;
 };
 
-Q_DECLARE_METATYPE(jpeg_recompress_quality_t);
-Q_DECLARE_METATYPE(image_compare_method_t);
+Q_DECLARE_METATYPE(jpeg_archiver::core::Quality);
+Q_DECLARE_METATYPE(jpeg_archiver::core::Method);
 
 #endif // CONFIG_H

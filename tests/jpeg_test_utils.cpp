@@ -168,6 +168,41 @@ Image makeImage(Pattern pattern, int width, int height, std::uint32_t seed)
 
 Bytes encodeJpeg(const Image& image, int quality, const std::vector<Marker>& markers)
 {
+    EncodeOptions options;
+    options.quality = quality;
+    options.markers = markers;
+    return encodeJpeg(image, options);
+}
+
+Bytes encodeJpeg(const Image& image, const EncodeOptions& options)
+{
+    int components = 3;
+    J_COLOR_SPACE inColorSpace = JCS_RGB;
+    Bytes pixels;
+    const size_t count = static_cast<size_t>(image.width) * image.height;
+    switch(options.colorSpace) {
+    case ColorSpace::Rgb:
+        pixels = image.rgb;
+        break;
+    case ColorSpace::Gray:
+        components = 1;
+        inColorSpace = JCS_GRAYSCALE;
+        pixels.resize(count);
+        for(size_t i = 0; i < count; ++i)
+            pixels[i] = image.rgb[i * 3];
+        break;
+    case ColorSpace::Cmyk:
+        components = 4;
+        inColorSpace = JCS_CMYK;
+        pixels.resize(count * 4);
+        for(size_t i = 0; i < count; ++i) {
+            for(int c = 0; c < 3; ++c)
+                pixels[i * 4 + c] = static_cast<unsigned char>(255 - image.rgb[i * 3 + c]);
+            pixels[i * 4 + 3] = 0;
+        }
+        break;
+    }
+
     jpeg_compress_struct cinfo{};
     jpeg_error_mgr jerr{};
     cinfo.err = jpeg_std_error(&jerr);
@@ -181,16 +216,23 @@ Bytes encodeJpeg(const Image& image, int quality, const std::vector<Marker>& mar
         jpeg_mem_dest(&cinfo, &buffer, &size);
         cinfo.image_width = static_cast<JDIMENSION>(image.width);
         cinfo.image_height = static_cast<JDIMENSION>(image.height);
-        cinfo.input_components = 3;
-        cinfo.in_color_space = JCS_RGB;
+        cinfo.input_components = components;
+        cinfo.in_color_space = inColorSpace;
         jpeg_set_defaults(&cinfo);
-        jpeg_set_quality(&cinfo, quality, TRUE);
+        jpeg_set_quality(&cinfo, options.quality, TRUE);
+        cinfo.density_unit = static_cast<UINT8>(options.densityUnit);
+        cinfo.X_density = static_cast<UINT16>(options.xDensity);
+        cinfo.Y_density = static_cast<UINT16>(options.yDensity);
+        if(options.adobeMarker)
+            cinfo.write_Adobe_marker = TRUE;
+        if(options.progressive)
+            jpeg_simple_progression(&cinfo);
         jpeg_start_compress(&cinfo, TRUE);
-        for(const Marker& m : markers)
+        for(const Marker& m : options.markers)
             jpeg_write_marker(&cinfo, m.code, m.data.data(), static_cast<unsigned int>(m.data.size()));
+        const size_t stride = static_cast<size_t>(image.width) * components;
         while(cinfo.next_scanline < cinfo.image_height) {
-            JSAMPROW row = const_cast<JSAMPROW>(
-                &image.rgb[static_cast<size_t>(cinfo.next_scanline) * image.width * 3]);
+            JSAMPROW row = &pixels[static_cast<size_t>(cinfo.next_scanline) * stride];
             jpeg_write_scanlines(&cinfo, &row, 1);
         }
         jpeg_finish_compress(&cinfo);
@@ -224,6 +266,11 @@ JpegInfo inspectJpeg(const Bytes& jpeg)
         for(jpeg_saved_marker_ptr m = dinfo.marker_list; m; m = m->next)
             info.markers.push_back({m->marker, Bytes(m->data, m->data + m->data_length)});
 
+        info.jpegColorSpace = dinfo.jpeg_color_space;
+        info.densityUnit = dinfo.density_unit;
+        info.xDensity = dinfo.X_density;
+        info.yDensity = dinfo.Y_density;
+        info.progressive = dinfo.progressive_mode;
         jpeg_start_decompress(&dinfo);
         info.width = static_cast<int>(dinfo.output_width);
         info.height = static_cast<int>(dinfo.output_height);
@@ -276,11 +323,17 @@ void writeFile(const std::filesystem::path& path, const Bytes& data)
 RunResult runCli(const std::filesystem::path& in, const std::filesystem::path& out,
                  const std::filesystem::path& workDir, int attempts)
 {
+    return runCli(in, out, workDir, attempts > 0 ? std::to_string(attempts) : std::string());
+}
+
+RunResult runCli(const std::filesystem::path& in, const std::filesystem::path& out,
+                 const std::filesystem::path& workDir, const std::string& attemptsArg)
+{
     const std::filesystem::path errPath = workDir / "stderr.txt";
     auto quote = [](const std::string& s) { return "\"" + s + "\""; };
     std::string cmd = quote(JPEG_ARCHIVER_CLI) + " " + quote(in.string()) + " " + quote(out.string());
-    if(attempts > 0)
-        cmd += " " + std::to_string(attempts);
+    if(!attemptsArg.empty())
+        cmd += " " + quote(attemptsArg);
     cmd += " 2> " + quote(errPath.string());
 #ifdef _WIN32
     cmd = "\"" + cmd + "\"";  // cmd.exe strips the outer quotes
