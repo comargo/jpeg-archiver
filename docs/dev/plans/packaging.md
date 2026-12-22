@@ -36,7 +36,9 @@ Ship both front ends (`jpeg-archiver`, `jpeg-archiver-cli`) as ready-made packag
 
 ## Steps
 
-### 1. Version, install rules, desktop file, icon, licenses — not done
+### 1. Version, install rules, desktop file, icon, licenses — done (51de39f)
+
+Done in 51de39f. Notes for later steps: the Windows layout (executables and `licenses/` in the install root, the `.ico` in the exe) is not checked locally, only by the Windows package job of step 3; `jpeg-archiver.ico` is 372 KB because ImageMagick stores the 256×256 entry as BMP; the libjpeg-turbo license warning does not fire when a Conan package has no `licenses/` folder at all (never the case on ConanCenter).
 
 - `project(jpeg-archiver VERSION 0.1.0 LANGUAGES C CXX)` plus `DESCRIPTION` and `HOMEPAGE_URL`; the version reaches the code through one generated header or compile definition.
 - `jpeg-archiver-cli --version` (exact argument, as `argv[1]`) prints `jpeg-archiver-cli <version>` and exits 0; a `cli_tests` case for it. The GUI sets `QApplication::setApplicationVersion` and its window icon.
