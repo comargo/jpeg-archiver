@@ -6,6 +6,8 @@
 
 #include <file_processor.h>
 
+#include <filesystem>
+
 class ProcessLogModel;
 
 class QLineEdit;
@@ -22,18 +24,30 @@ public:
     explicit MainDialog(QWidget *parent = nullptr);
     ~MainDialog() override;
 
-    // True from the start of a run until its `finished` has been handled.
-    bool isProcessing() const;
+    // A run goes Idle -> Scanning -> Processing -> Idle. Scanning: scan() and
+    // the input checks run on a worker thread; it ends in a refusal (message,
+    // back to Idle) or in Processing. A run can be abandoned in either state
+    // (see done()); a future Cancel button can use abandonScan() and the
+    // watcher's cancel() the same way.
+    enum class State { Idle, Scanning, Processing };
+    State state() const;
+    // True from Start until the run is over: Scanning or Processing.
+    bool isRunning() const;
 
     // QDialog interface
 public slots:
-    // While a run is going, asks to interrupt, cancels it and closes when it
-    // has finished; the dialog stays open until then.
+    // While scanning, abandons the scan (its result is ignored) and closes at
+    // once: nothing has been written yet. While processing, asks to
+    // interrupt, cancels it and closes when it has finished; the dialog stays
+    // open until then.
     void done(int) override;
 
 signals:
-    // The run is over (finished or cancelled) and the controls are enabled.
-    void processingFinished();
+    // The scan has ended with jobs and the processing has just started.
+    void processingStarted();
+    // The run is over (finished, cancelled, refused or abandoned) and the
+    // controls are enabled.
+    void runFinished();
 
 protected:
     // Reports a problem to the user. The default shows a message box; tests
@@ -52,17 +66,34 @@ protected slots:
     void onSaveFileBrowse();
     void onDirBrowse(QLineEdit *lineEdit, const QString &caption, QString *pDir);
     void processFiles();
+    void onScanFinished();
     void onResultReady(int index);
     void onProcessFinished();
 
 private:
+    struct ScanOutcome;
+    // Runs on a worker thread: the input checks, scan() and the "input is its
+    // own output" check. Touches neither the dialog nor the model.
+    static ScanOutcome scanInput(
+        const std::filesystem::path &input, const std::filesystem::path &output,
+        bool overwrite) noexcept;
+    // Leaves Scanning for Idle and drops the scan's watcher, so its result
+    // never arrives; the scan itself runs to its end on its worker thread.
+    void abandonScan();
+    void startProcessing(ScanOutcome &outcome);
+    void endRun();
+
     Ui::MainDialog *ui;
     Config m_config;
     QString m_lastOpenDir;
     QString m_lastSaveDir;
     ProcessLogModel *m_logModel;
     QFutureWatcher<jpeg_archiver::batch::FileReport> *m_futureWatcher;
-    bool m_processing = false;
+    // One watcher per scan, so that an abandoned scan cannot deliver its
+    // result to a later run.
+    QFutureWatcher<ScanOutcome> *m_scanWatcher = nullptr;
+    State m_state = State::Idle;
+    QString m_inputText; // the input field when the run started, for messages
     int m_firstJobKey = 0;
     bool m_closing = false;
     bool m_confirming = false;

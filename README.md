@@ -60,7 +60,7 @@ Start `jpeg-archiver` (`build/Debug/gui/jpeg-archiver` after a build). The dialo
 - Strip metadata: drop metadata except the colour profile, density and orientation.
 - Overwrite existing files: off by default, unlike the CLI, which always replaces. An existing output is then kept (the file is reported as an error). Processing in place (output equal to input) needs it.
 
-The last folders and the Overwrite choice are remembered. The log shows one row per file: `DONE` (recompressed), `COPY` (copied unchanged) or `ERR` (nothing written), with the sizes (an `ERR` row has no new size or ratio, and shows the original size when it is known). Closing the window during a run asks for confirmation; after that no new files start, the files already being processed finish (and are written), and then the window closes.
+The last folders and the Overwrite choice are remembered. The log shows one row per file: `DONE` (recompressed), `COPY` (copied unchanged) or `ERR` (nothing written), with the sizes (an `ERR` row has no new size or ratio, and shows the original size when it is known). While the input is being searched for JPEG files the window stays responsive, and closing it then closes it at once, since nothing has been written yet. Closing the window while files are being processed asks for confirmation; after that no new files start, the files already being processed finish (and are written), and then the window closes.
 
 ## Command line
 
