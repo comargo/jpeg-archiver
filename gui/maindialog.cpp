@@ -178,13 +178,21 @@ bool MainDialog::confirmInterrupt()
            == QMessageBox::Yes;
 }
 
+std::function<void()> MainDialog::scanHook() const
+{
+    return {};
+}
+
 void MainDialog::done(int r)
 {
     if (m_state == State::Idle)
         return QDialog::done(r);
     if (m_state == State::Scanning) {
         abandonScan();
-        return QDialog::done(r);
+        // Close before telling anyone: a runFinished handler may start a run.
+        QDialog::done(r);
+        emit runFinished();
+        return;
     }
     if (m_closing || m_confirming)
         return; // already waiting for the workers, or asking
@@ -193,10 +201,11 @@ void MainDialog::done(int r)
     const bool interrupt = confirmInterrupt();
     m_confirming = false;
     // The box runs a nested event loop: the run may have finished meanwhile,
-    // and no further `finished` will come.
+    // and no further `finished` will come; a runFinished handler may even
+    // have started a new run, which is then abandoned like any scan.
     if (m_state != State::Processing) {
         if (interrupt)
-            QDialog::done(r);
+            done(r);
         return;
     }
     if (interrupt) {
@@ -320,16 +329,20 @@ void MainDialog::processFiles()
     m_scanWatcher = new QFutureWatcher<ScanOutcome>(this);
     connect(m_scanWatcher, &QFutureWatcherBase::finished, this, &MainDialog::onScanFinished);
     m_scanWatcher->setFuture(
-        QtConcurrent::run(
-            [input = std::move(input), output = std::move(output),
-             overwrite = m_config.overwrite()] { return scanInput(input, output, overwrite); }));
+        QtConcurrent::run([input = std::move(input), output = std::move(output),
+                           overwrite = m_config.overwrite(), hook = scanHook()] {
+            if (hook)
+                hook();
+            return scanInput(input, output, overwrite);
+        }));
 }
 
 void MainDialog::onScanFinished()
 {
     // Only the current scan's watcher is connected; an abandoned one is gone.
     Q_ASSERT(m_state == State::Scanning && m_scanWatcher != nullptr);
-    ScanOutcome outcome = m_scanWatcher->result();
+    // Take, not copy: the job list may be huge.
+    ScanOutcome outcome = m_scanWatcher->future().takeResult();
     m_scanWatcher->deleteLater();
     m_scanWatcher = nullptr;
 
@@ -376,7 +389,7 @@ void MainDialog::abandonScan()
     m_scanWatcher->disconnect(this);
     m_scanWatcher->deleteLater();
     m_scanWatcher = nullptr;
-    endRun();
+    leaveRun();
 }
 
 void MainDialog::startProcessing(ScanOutcome &outcome)
@@ -410,14 +423,23 @@ void MainDialog::onResultReady(int index)
 
 void MainDialog::onProcessFinished()
 {
-    endRun();
+    leaveRun();
+    // Close before telling anyone: a runFinished handler may start a run,
+    // which resets m_closing.
     if (m_closing) {
         m_closing = false;
         QDialog::done(m_closeCode);
     }
+    emit runFinished();
 }
 
 void MainDialog::endRun()
+{
+    leaveRun();
+    emit runFinished();
+}
+
+void MainDialog::leaveRun()
 {
     m_state = State::Idle;
     if (ui->progressBar->maximum() == 0) { // still busy: no processing started
@@ -426,5 +448,4 @@ void MainDialog::endRun()
         ui->progressBar->setFormat(QStringLiteral("%v/%m"));
     }
     enableControls(true);
-    emit runFinished();
 }

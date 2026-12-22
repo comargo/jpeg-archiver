@@ -7,6 +7,7 @@
 #include <file_processor.h>
 
 #include <filesystem>
+#include <functional>
 
 class ProcessLogModel;
 
@@ -46,7 +47,9 @@ signals:
     // The scan has ended with jobs and the processing has just started.
     void processingStarted();
     // The run is over (finished, cancelled, refused or abandoned) and the
-    // controls are enabled.
+    // controls are enabled. When the run ends because the dialog is closing,
+    // the dialog is already closed when this is emitted, after QDialog's
+    // `finished`.
     void runFinished();
 
 protected:
@@ -55,6 +58,10 @@ protected:
     virtual void showMessage(const QString &text);
     // Asks whether to interrupt a running job. The default shows a message box.
     virtual bool confirmInterrupt();
+    // A callable that the scan's worker thread runs before scanning; empty by
+    // default. Tests use it to hold a scan. It is taken on the main thread at
+    // Start; the callable must not touch the dialog or throw.
+    virtual std::function<void()> scanHook() const;
 
     void fromConfig();
     void toConfig();
@@ -79,8 +86,12 @@ private:
         bool overwrite) noexcept;
     // Leaves Scanning for Idle and drops the scan's watcher, so its result
     // never arrives; the scan itself runs to its end on its worker thread.
+    // Does not emit runFinished: the caller does, when it is done.
     void abandonScan();
     void startProcessing(ScanOutcome &outcome);
+    // Back to Idle with the controls enabled; does not emit runFinished.
+    void leaveRun();
+    // leaveRun() and runFinished.
     void endRun();
 
     Ui::MainDialog *ui;

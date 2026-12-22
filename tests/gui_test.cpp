@@ -13,6 +13,7 @@
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
@@ -21,9 +22,14 @@
 #include <QThread>
 #include <QThreadPool>
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -43,6 +49,35 @@ bool waitUntil(const std::function<bool()> &condition, int timeoutMs = 30000)
     return condition();
 }
 
+// Holds a scan on its worker thread until released (or until a timeout, so
+// that a broken implementation fails instead of hanging).
+class ScanGate
+{
+public:
+    static constexpr auto timeout = std::chrono::seconds(10);
+    std::atomic<bool> entered = false;
+
+    void wait()
+    {
+        entered = true;
+        std::unique_lock lock(m_mutex);
+        m_cv.wait_for(lock, timeout, [this] { return m_released; });
+    }
+    void release()
+    {
+        {
+            const std::scoped_lock lock(m_mutex);
+            m_released = true;
+        }
+        m_cv.notify_all();
+    }
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+    bool m_released = false;
+};
+
 class TestDialog : public MainDialog
 {
 public:
@@ -53,6 +88,7 @@ public:
     bool processingOnEntry = false; // isRunning() when the box opened
     bool processingOnReturn = true; // isRunning() when it closed
     int runsFinished = 0;
+    std::shared_ptr<ScanGate> gate; // set: every scan waits for it
 
     TestDialog()
     {
@@ -60,6 +96,12 @@ public:
     }
 
 protected:
+    std::function<void()> scanHook() const override
+    {
+        if (!gate)
+            return {};
+        return [g = gate] { g->wait(); };
+    }
     void showMessage(const QString &text) override { messages << text; }
     bool confirmInterrupt() override
     {
@@ -530,11 +572,16 @@ TEST_F(GuiTest, CloseDuringWorkCancelsAndClosesCleanly)
         TestDialog d;
         fill(d, root / "in", root / "out");
         d.show();
+        bool visibleAtRunFinished = true;
+        QObject::connect(&d, &MainDialog::runFinished, &d, [&] {
+            visibleAtRunFinished = d.isVisible();
+        });
         whenProcessingStarts(d, [&] { d.close(); });
         EXPECT_EQ(d.confirmCalls, 1);
         // Closing waits for the workers: still visible right now.
         EXPECT_TRUE(d.isVisible());
         ASSERT_TRUE(waitUntil([&] { return !d.isRunning() && !d.isVisible(); }));
+        EXPECT_FALSE(visibleAtRunFinished); // closed before runFinished
         EXPECT_LT(model(d)->rowCount(), count);
         std::size_t written = 0;
         if (fs::exists(root / "out"))
@@ -645,14 +692,23 @@ TEST_F(GuiTest, ScanDoesNotBlockStart)
     makeJpeg(root / "in" / "a.jpg", 128, 1);
     makeJpeg(root / "in" / "sub" / "b.jpg", 128, 2);
     TestDialog d;
+    d.gate = std::make_shared<ScanGate>();
     fill(d, root / "in", root / "out");
+    QElapsedTimer timer;
+    timer.start();
     start(d);
-    // No events processed since the click: the scan cannot have been handled.
+    // A scan on the main thread would hold Start until the gate times out.
+    EXPECT_LT(timer.elapsed(), 5000);
+    ASSERT_TRUE(waitUntil([&] { return d.gate->entered.load(); }));
+    // The scan is held, and the dialog keeps handling events meanwhile.
+    for (int i = 0; i < 10; ++i)
+        QCoreApplication::processEvents();
     EXPECT_EQ(d.state(), MainDialog::State::Scanning);
     EXPECT_FALSE(child<QDialogButtonBox>(d, "buttonBox")->button(QDialogButtonBox::Ok)->isEnabled());
     EXPECT_FALSE(child<QLineEdit>(d, "inputLineEdit")->isEnabled());
     EXPECT_EQ(model(d)->rowCount(), 0);
     start(d); // the disabled button does nothing
+    d.gate->release();
     ASSERT_TRUE(waitUntil([&] { return !d.isRunning(); }));
     EXPECT_EQ(d.runsFinished, 1);
     EXPECT_TRUE(d.messages.isEmpty());
@@ -671,13 +727,21 @@ TEST_F(GuiTest, CloseDuringScanIgnoresTheResult)
     for (int i = 0; i < 5; ++i)
         makeJpeg(root / "in" / ("p" + std::to_string(i) + ".jpg"), 64, static_cast<std::uint32_t>(i));
     TestDialog d;
+    d.gate = std::make_shared<ScanGate>();
     fill(d, root / "in", root / "out");
     d.show();
     bool processingStarted = false;
     QObject::connect(&d, &MainDialog::processingStarted, &d, [&] { processingStarted = true; });
+    bool visibleAtRunFinished = true;
+    QObject::connect(&d, &MainDialog::runFinished, &d, [&] {
+        visibleAtRunFinished = d.isVisible();
+    });
     start(d);
+    ASSERT_TRUE(waitUntil([&] { return d.gate->entered.load(); }));
     ASSERT_EQ(d.state(), MainDialog::State::Scanning);
     d.close();
+    EXPECT_FALSE(visibleAtRunFinished); // closed before runFinished
+    d.gate->release();
     EXPECT_EQ(d.confirmCalls, 0);
     EXPECT_FALSE(d.isVisible());
     EXPECT_EQ(d.state(), MainDialog::State::Idle);
@@ -691,10 +755,12 @@ TEST_F(GuiTest, CloseDuringScanIgnoresTheResult)
     EXPECT_TRUE(child<QLineEdit>(d, "inputLineEdit")->isEnabled());
 
     // A refusal from an abandoned scan is not shown either.
+    d.gate = std::make_shared<ScanGate>();
     fill(d, root / "missing", root / "out");
     d.show();
     start(d);
     d.close();
+    d.gate->release();
     drainWorkers();
     EXPECT_TRUE(d.messages.isEmpty());
     EXPECT_FALSE(d.isVisible());
@@ -728,12 +794,20 @@ TEST_F(GuiTest, AbandonedScanDoesNotReachTheNextRun)
 TEST_F(GuiTest, DestroyingDuringScanIsSafe)
 {
     makeJpeg(root / "in" / "a.jpg");
+    const auto gate = std::make_shared<ScanGate>();
+    QElapsedTimer timer;
     {
         TestDialog d;
+        d.gate = gate;
         fill(d, root / "in", root / "out");
         start(d);
+        ASSERT_TRUE(waitUntil([&] { return gate->entered.load(); }));
         ASSERT_EQ(d.state(), MainDialog::State::Scanning);
+        timer.start();
     }
+    // A destructor waiting for the scan would wait for the gate's timeout.
+    EXPECT_LT(timer.elapsed(), 5000);
+    gate->release();
     drainWorkers();
     EXPECT_FALSE(fs::exists(root / "out"));
 }
