@@ -1,4 +1,4 @@
-# jpeg-archiver-cli
+# cli (`jpeg-archiver-cli`)
 
 A one-file C++23 driver (`main.cpp`) on top of the batch layer (`batch/`): `jpeg-archiver-cli <input> <output> [attempts]`. `<input>` and `<output>` are files, or directories processed recursively (`batch::scan`). It starts from the default `core::Options`, sets `BatchOptions::overwrite` (an existing output is replaced) and overrides only `attempts`: the whole argument must parse as a positive `int` (`std::from_chars`), anything else keeps the default.
 

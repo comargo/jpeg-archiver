@@ -10,20 +10,20 @@ CMake targets, configured from the top-level `CMakeLists.txt`:
 
 - `core/`: the recompression library `jpeg-archiver-core` (C++23, no Qt, no file access). Public API: `recompress()` in `recompressor.h`.
 - `batch/`: the file layer `jpeg-archiver-batch` (C++23, `std::filesystem`, no Qt): `scan()` builds input → output jobs from a file or a directory tree, `processFile()` reads, recompresses and writes one file.
-- `jpeg-archiver-cli/`: a one-file C++23 driver on top of `batch/`.
-- `jpeg-archiver-gui/`: a Qt 6 / C++23 dialog on top of `batch/`, as the static library `jpeg-archiver-gui-lib` plus the executable `jpeg-archiver`.
+- `cli/`: the executable `jpeg-archiver-cli`, a one-file C++23 driver on top of `batch/`.
+- `gui/`: a Qt 6 / C++23 dialog on top of `batch/`, as the static library `jpeg-archiver-gui-lib` plus the executable `jpeg-archiver`.
 - `third_party/iqa/`: the vendored image-quality library (C), used by `core/` for SSIM and MS-SSIM. Do not change its code.
 - `tests/`: GoogleTest suites `core_tests` (the core API), `batch_tests` (the batch layer), `cli_tests` (the CLI as a black box) and `gui_tests` (the GUI, with `BUILD_GUI`).
 
-Dependencies: `jpeg-archiver-cli` → `batch` → `core` → `iqa`, libjpeg. `jpeg-archiver-gui` → `batch` → `core`, plus Qt 6.
+Dependencies: `cli/` (`jpeg-archiver-cli`) → `batch` → `core` → `iqa`, libjpeg. `gui/` (`jpeg-archiver-gui-lib`, `jpeg-archiver`) → `batch` → `core`, plus Qt 6.
 
 ## Where the instructions live
 
 - `docs/dev/build.md`: building, dependencies and checking a change. Read it before building or checking a change.
 - `core/AGENTS.md`: the library's modules, algorithm, return contract and error handling. Read it before working in `core/`.
 - `batch/AGENTS.md`: the scanner and the file processor. Read it before working in `batch/`.
-- `jpeg-archiver-cli/AGENTS.md`: read it before working in `jpeg-archiver-cli/`.
-- `jpeg-archiver-gui/AGENTS.md`: read it before working in `jpeg-archiver-gui/`.
+- `cli/AGENTS.md`: read it before working in `cli/`.
+- `gui/AGENTS.md`: read it before working in `gui/`.
 - `docs/dev/plan-step.md`: the fixed stages for one step of a multi-step plan, and its roles: the main session orchestrates, an implementer, a verifier and a reviewer do the work.
 - `docs/dev/review-jpeg-recompress.md`: the review checklist for `core/`, `batch/` and the front ends (the file keeps its old name).
 - `scripts/check.sh`: runs the checks of "Checking a change" in `docs/dev/build.md` with short output.
