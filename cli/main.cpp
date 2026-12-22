@@ -15,25 +15,92 @@
 #include <string_view>
 #include <system_error>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace batch = jpeg_archiver::batch;
+namespace fs = std::filesystem;
 
 namespace {
 
+#ifdef _WIN32
+// Converts between a narrow code page and UTF-16; an empty result for an
+// empty or unconvertible input.
+std::wstring toWide(std::string_view text, UINT codePage)
+{
+    if (text.empty())
+        return {};
+    const int size = static_cast<int>(text.size());
+    const int n = MultiByteToWideChar(codePage, 0, text.data(), size, nullptr, 0);
+    if (n <= 0)
+        return {};
+    std::wstring wide(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(codePage, 0, text.data(), size, wide.data(), n);
+    return wide;
+}
+
+std::string toUtf8(std::wstring_view wide)
+{
+    if (wide.empty())
+        return {};
+    const int size = static_cast<int>(wide.size());
+    const int n = WideCharToMultiByte(CP_UTF8, 0, wide.data(), size, nullptr, 0, nullptr, nullptr);
+    if (n <= 0)
+        return {};
+    std::string utf8(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), size, utf8.data(), n, nullptr, nullptr);
+    return utf8;
+}
+#endif
+
+// Writes one line, UTF-8 on every platform. On Windows a console gets it as
+// UTF-16 (WriteConsoleW), so any name shows whatever the console's code page
+// is; a redirected stderr gets the UTF-8 bytes.
 void report(const std::string &line)
 {
+#ifdef _WIN32
+    HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD mode = 0;
+    if (h != nullptr && h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
+        const std::wstring wide = toWide(line, CP_UTF8);
+        DWORD written = 0;
+        if (!wide.empty()
+            && WriteConsoleW(h, wide.data(), static_cast<DWORD>(wide.size()), &written, nullptr))
+            return;
+    }
+#endif
     std::fputs(line.c_str(), stderr);
 }
 
-// path::string() throws on Windows for names the narrow code page cannot
-// hold; fall back to the UTF-8 bytes.
-std::string displayPath(const std::filesystem::path &path)
+// A path for the status line: UTF-8 on Windows (path::string() would be the
+// ANSI code page, which loses or throws on other names), the native bytes
+// elsewhere.
+std::string displayPath(const fs::path &path)
 {
-    try {
-        return path.string();
-    } catch (const std::exception &) {
-        const std::u8string u8 = path.u8string();
-        return {u8.begin(), u8.end()};
-    }
+#ifdef _WIN32
+    return toUtf8(path.native());
+#else
+    return path.native();
+#endif
+}
+
+// A message from batch or the standard library is in the native narrow
+// encoding: the ANSI code page on Windows (MSVC localises system messages),
+// UTF-8 elsewhere.
+std::string displayMessage(const std::string &message)
+{
+#ifdef _WIN32
+    return toUtf8(toWide(message, CP_ACP));
+#else
+    return message;
+#endif
 }
 
 // Prints the status line of one file.
@@ -53,22 +120,29 @@ void printReport(const batch::FileReport &r)
     case batch::Status::Failed:
         break;
     }
-    report(std::format("ERR  {} {}\n", in, r.message));
+    report(std::format("ERR  {} {}\n", in, displayMessage(r.message)));
 }
 
 // Parses a positive number; anything else (0, junk, out of range) gives 0,
-// which keeps the default.
-int parseAttempts(const char *text)
+// which keeps the default. Only ASCII digits can be valid, so a wide argument
+// is narrowed digit by digit.
+template<typename Char>
+int parseAttempts(std::basic_string_view<Char> text)
 {
-    const std::string_view s(text);
+    std::string digits;
+    for (const Char c : text) {
+        if (c < Char('0') || c > Char('9'))
+            return 0;
+        digits.push_back(static_cast<char>(c));
+    }
     int value = 0;
-    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), value);
-    if (ec != std::errc() || end != s.data() + s.size() || value < 1)
+    const auto [end, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+    if (ec != std::errc() || end != digits.data() + digits.size() || value < 1)
         return 0;
     return value;
 }
 
-int run(const char *input, const char *output, int attempts)
+int run(const fs::path &input, const fs::path &output, int attempts)
 {
     batch::BatchOptions options;
     options.overwrite = true;
@@ -78,7 +152,7 @@ int run(const char *input, const char *output, int attempts)
     bool ok = true;
     const batch::ScanResult scan = batch::scan(input, output);
     for (const batch::ScanError &e : scan.errors) {
-        report(std::format("ERR  {} {}\n", displayPath(e.path), e.message));
+        report(std::format("ERR  {} {}\n", displayPath(e.path), displayMessage(e.message)));
         ok = false;
     }
     for (const batch::Job &job : scan.jobs) {
@@ -97,9 +171,10 @@ int run(const char *input, const char *output, int attempts)
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-} // namespace
-
-int main(int argc, char *argv[])
+// The paths are built from the command line's own strings: wide on Windows
+// (wmain), so that names outside the ANSI code page survive.
+template<typename Char>
+int cliMain(int argc, Char *argv[])
 {
     if (argc < 3) {
         std::fputs(
@@ -110,12 +185,26 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    const int attempts = argc >= 4 ? parseAttempts(argv[3]) : 0;
-
     try {
-        return run(argv[1], argv[2], attempts);
+        const int attempts = argc >= 4 ? parseAttempts(std::basic_string_view<Char>(argv[3])) : 0;
+        return run(fs::path(argv[1]), fs::path(argv[2]), attempts);
     } catch (const std::exception &e) { // std::bad_alloc while formatting
-        std::fprintf(stderr, "ERR  %s %s\n", argv[1], e.what());
+        try {
+            report(std::format("ERR  {} {}\n", displayPath(fs::path(argv[1])), e.what()));
+        } catch (const std::exception &) {
+            std::fprintf(stderr, "ERR  %s\n", e.what());
+        }
         return EXIT_FAILURE;
     }
+}
+
+} // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t *argv[])
+#else
+int main(int argc, char *argv[])
+#endif
+{
+    return cliMain(argc, argv);
 }
