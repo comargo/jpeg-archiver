@@ -41,7 +41,7 @@ When the implementer returns a question, answer it from the plan, the approved s
 
 ## 2–4. Implement, verify, review
 
-These stages run as one loop of at most **3 rounds**. Before the first round, note the commit the step starts from (`git rev-parse HEAD`): it is the base of the step's diff.
+These stages run as one loop of at most **6 rounds**. Before the first round, note the commit the step starts from (`git rev-parse HEAD`): it is the base of the step's diff.
 
 Each round:
 
@@ -49,7 +49,7 @@ Each round:
 2. **Verify.** Start the verifier with the working directory and the base commit. It runs every check of the "Checking a change" section of `docs/dev/build.md`: `scripts/check.sh`, and any check that section lists besides the script (such as a manual CLI run); do not replace them with your own list. If the step changes `.github/workflows/`, tell it to run `actionlint` as well. If verification fails, the round ends here and the failing lines go to the implementer in the next round. A failure outside the step stops you as an implementer question does. If the step affects a platform this session cannot run (for example Windows from Linux), say in the report that it was not checked.
 3. **Review.** Start a new reviewer with the base commit, the step's text and the review checklist for the changed modules (`docs/dev/review-*.md`; at present `review-jpeg-recompress.md` for the library and its callers). For each finding, decide whether it is real and within the step, reading only the lines it names. Real findings within the step go to the implementer in the next round. Findings outside the step stop you as an implementer question does. If no checklist covers the change, say so and skip the review.
 
-The loop ends with a round that passes verification and whose review has no real findings within the step. If it has not ended after round 3, **STOP**: report what still fails or which findings remain, and ask the user how to go on. Do not start a fourth round without the user's answer.
+The loop ends with a round that passes verification and whose review has no real findings within the step. If it has not ended after round 6, **STOP**: report what still fails or which findings remain, and ask the user how to go on. Do not start a seventh round without the user's answer.
 
 ## 5. Rules
 The root `AGENTS.md`, `docs/dev/` and the `AGENTS.md` of every module the step changed must describe the code as it now is (a new module's `AGENTS.md` needs the `CLAUDE.md` wrapper the root `AGENTS.md` describes); update the review checklist if its target moved. The implementer makes these changes: put them in the brief, or resume it for them. Read the diff of these files yourself, because they are short and they are the instructions for later steps. If this happens after the loop and touches anything but documentation, run the verifier again. Do not leave this for a later step.
@@ -67,7 +67,7 @@ Report briefly: what was done, the commits, the number of loop rounds, the verif
 ## 9. Checks
 The step is done only when every check of it has passed: the verification of stages 2–4 and, if the branch was pushed, every check on its pull request (CI and automated review). Wait for checks that are still running. If the branch was not pushed, this stage only confirms the result of stages 2–4.
 
-A failure there goes back to the implementer as a verification failure, and a new review finding as a review finding; these rounds count towards the limit of 3. The fixes are committed through stage 6, with its STOP. Then update the step's mark in the plan (stage 7) with the new commit hashes, and report the extra rounds.
+A failure there goes back to the implementer as a verification failure, and a new review finding as a review finding; these rounds count towards the limit of 6. The fixes are committed through stage 6, with its STOP. Then update the step's mark in the plan (stage 7) with the new commit hashes, and report the extra rounds.
 
 ## 10. Issue
 Only after stage 9 has passed. **STOP:** show what you would mark in the tracking issue (the step and the fixed bugs). Only with the user's consent, read the issue body again with `gh issue view <issue> --json body` right before editing, change only those lines in that fresh copy, and write it with `gh issue edit <issue> --body-file …`.
