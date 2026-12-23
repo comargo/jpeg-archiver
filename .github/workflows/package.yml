@@ -1,11 +1,12 @@
 name: Package
 
 # Linux packages built against the distribution's Qt 6, and the Windows ZIP and
-# installer with Qt bundled; each is installed on a clean system and checked
-# with packaging/smoke-test.sh. Also callable from other workflows
-# (workflow_call), so that the release workflow can reuse every job; the
-# packages are uploaded as artifacts jpeg-archiver-deb, jpeg-archiver-rpm and
-# jpeg-archiver-windows (the ZIP and the installer).
+# installer and the generic Linux .run with Qt bundled; each is installed on a
+# clean system and checked with packaging/smoke-test.sh. Also callable from
+# other workflows (workflow_call), so that the release workflow can reuse every
+# job; the packages are uploaded as artifacts jpeg-archiver-deb,
+# jpeg-archiver-rpm, jpeg-archiver-windows (the ZIP and the installer) and
+# jpeg-archiver-run.
 on:
   push:
     branches: [main, dev]
@@ -363,3 +364,102 @@ jobs:
           $menus = @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs")
           $links = @($menus | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Recurse -Filter 'jpeg-archiver*.lnk' })
           if ($links.Count -gt 0) { throw "the Start menu shortcut was not removed: $($links.FullName -join ', ')" }
+
+  # The generic Linux installer: built in ubuntu:22.04 (glibc 2.35) by
+  # packaging/linux-run/build.sh, the single source of the build steps (it
+  # installs the compiler, Conan, Qt 6.8.3 from aqtinstall and the pinned tools
+  # itself).
+  run:
+    name: .run build (makeself, Qt bundled)
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # git for the checkout, tar and zstd for the cache.
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates tar zstd
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # build.sh builds with GCC 13 from the toolchain PPA: the Conan packages
+      # (libjpeg-turbo) are built with it.
+      - name: Cache Conan packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-package-run-ubuntu22.04-gcc13-${{ hashFiles('conanfile.py') }}
+          restore-keys: conan-package-run-ubuntu22.04-gcc13-
+
+      - name: Build the .run
+        # $GITHUB_WORKSPACE, not github.workspace: in a container job the
+        # latter is the path on the host.
+        run: SRC_DIR="$GITHUB_WORKSPACE" OUT_DIR="$GITHUB_WORKSPACE/run-out" bash packaging/linux-run/build.sh
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(cat run-out/version.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: jpeg-archiver-run
+          path: run-out/jpeg-archiver-*-linux-x86_64.run
+          if-no-files-found: error
+
+  # Clean systems without Qt, with exactly the system libraries that the .run
+  # needs (docs/dev/build.md, "Packages"): the .run is installed as a user and
+  # as root, checked and uninstalled (packaging/linux-run/check-install.sh).
+  # The test JPEG is made with ImageMagick.
+  run-install:
+    name: .run install and smoke test (${{ matrix.image }})
+    needs: run
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:12', 'fedora:latest']
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      VERSION: ${{ needs.run.outputs.version }}
+    steps:
+      # The tools of the check (git for the checkout, ImageMagick, the desktop
+      # file validator, Xvfb for the xcb platform plugin) and the system
+      # libraries of the .run: OpenGL (libglvnd), EGL, fontconfig, FreeType.
+      - name: Install the system libraries and the tools
+        run: |
+          if command -v apt-get >/dev/null; then
+            apt-get update
+            apt-get install -y --no-install-recommends git ca-certificates procps \
+              libgl1 libopengl0 libegl1 libfontconfig1 libfreetype6 \
+              imagemagick desktop-file-utils xvfb xauth
+          else
+            dnf install -y git util-linux procps-ng diffutils \
+              mesa-libGL libglvnd-opengl libglvnd-egl fontconfig freetype \
+              ImageMagick desktop-file-utils xorg-x11-server-Xvfb xauth
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download the package
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: jpeg-archiver-run
+          path: package
+
+      # A copy that the user can read: the workspace belongs to root.
+      - name: Install and check as a user
+        run: |
+          useradd -m tester
+          mkdir /tmp/check
+          cp -R packaging package/jpeg-archiver-*-linux-x86_64.run /tmp/check/
+          chmod -R a+rX /tmp/check
+          runuser -l tester -c "bash /tmp/check/packaging/linux-run/check-install.sh /tmp/check/jpeg-archiver-$VERSION-linux-x86_64.run $VERSION"
+
+      - name: Install and check as root
+        run: bash packaging/linux-run/check-install.sh package/jpeg-archiver-*-linux-x86_64.run "$VERSION"
