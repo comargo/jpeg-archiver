@@ -1,12 +1,12 @@
 name: Package
 
 # Linux packages built against the distribution's Qt 6, and the Windows ZIP and
-# installer and the generic Linux .run with Qt bundled; each is installed on a
-# clean system and checked with packaging/smoke-test.sh. Also callable from
-# other workflows (workflow_call), so that the release workflow can reuse every
+# installer, the generic Linux .run with Qt bundled and the Arch package; each is
+# installed on a clean system and checked with packaging/smoke-test.sh. Also
+# callable from other workflows (workflow_call), so that the release workflow can reuse every
 # job; the packages are uploaded as artifacts jpeg-archiver-deb,
-# jpeg-archiver-rpm, jpeg-archiver-windows (the ZIP and the installer) and
-# jpeg-archiver-run.
+# jpeg-archiver-rpm, jpeg-archiver-windows (the ZIP and the installer),
+# jpeg-archiver-run and jpeg-archiver-arch.
 on:
   push:
     branches: [main, dev]
@@ -463,3 +463,72 @@ jobs:
 
       - name: Install and check as root
         run: bash packaging/linux-run/check-install.sh package/jpeg-archiver-*-linux-x86_64.run "$VERSION"
+
+  # The Arch package from packaging/arch/PKGBUILD, without Conan (the system
+  # Qt and libjpeg-turbo). No tag exists yet, so packaging/arch/build-local.sh
+  # packs the checkout as the tarball the PKGBUILD names and builds with
+  # --skipchecksums; it also checks that pkgver is the project() version.
+  # makepkg runs check() (the tests, offscreen). The image is not pinned:
+  # pacman -Syu updates every package anyway.
+  arch:
+    name: Arch build (makepkg, namcap)
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Install system packages
+        run: >-
+          pacman -Syu --noconfirm --needed git cmake ninja qt6-base
+          libjpeg-turbo gtest namcap
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # makepkg refuses to run as root. build-local.sh also checks .SRCINFO.
+      - name: Build the package
+        run: |
+          useradd -m builder
+          runuser -u builder -- packaging/arch/build-local.sh /home/builder/work
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)" >> "$GITHUB_OUTPUT"
+
+      # Fails on every E: and every W: (the -debug package is not checked).
+      - name: namcap
+        shell: bash # with pipefail: a failing namcap fails the step
+        run: |
+          namcap packaging/arch/PKGBUILD /home/builder/work/jpeg-archiver-[0-9]*.pkg.tar.zst | tee namcap.log
+          ! grep -qE ' [EW]: ' namcap.log
+
+      - name: Upload the package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: jpeg-archiver-arch
+          path: /home/builder/work/jpeg-archiver-[0-9]*.pkg.tar.zst
+          if-no-files-found: error
+
+  # A clean system without Qt. cjpeg (libjpeg-turbo, a dependency of the
+  # package) makes the test JPEG.
+  arch-install:
+    name: Arch install and smoke test
+    needs: arch
+    runs-on: ubuntu-24.04
+    container: archlinux:base
+    steps:
+      - name: Install git
+        run: pacman -Syu --noconfirm --needed git
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download the package
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: jpeg-archiver-arch
+          path: package
+
+      - name: Install the package
+        run: pacman -U --noconfirm package/jpeg-archiver-[0-9]*.pkg.tar.zst
+
+      - name: Smoke test
+        run: packaging/smoke-test.sh "${{ needs.arch.outputs.version }}"

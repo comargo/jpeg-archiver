@@ -1,0 +1,39 @@
+# Maintainer: Cyril Margorin
+pkgname=jpeg-archiver
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Recompresses JPEGs to the lowest quality that still meets a similarity target'
+arch=(x86_64)
+url='https://github.com/comargo/jpeg-archiver'
+license=(MIT BSD-3-Clause CC-BY-3.0)
+depends=(qt6-base libjpeg-turbo hicolor-icon-theme glibc libgcc libstdc++)
+makedepends=(cmake ninja)
+checkdepends=(gtest)
+# The file name is fixed, so that packaging/arch/build-local.sh can put a
+# tarball of the checkout under it.
+source=("$pkgname-$pkgver.tar.gz::https://github.com/comargo/jpeg-archiver/archive/refs/tags/v$pkgver.tar.gz")
+# pkgver is bumped with project() in the version-bump change (build-local.sh
+# checks that they are equal), with sha256sums reset to 'SKIP' and .SRCINFO
+# regenerated; the release procedure fills in the real checksum (and .SRCINFO)
+# once the tag exists.
+sha256sums=('SKIP')
+
+build() {
+  # gtest is only a checkdepends: no tests here, so that --nocheck works
+  # without it. CMAKE_BUILD_TYPE=None keeps Arch's CFLAGS and CXXFLAGS.
+  cmake -S "$pkgname-$pkgver" -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=None \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DBUILD_TESTS=OFF
+  cmake --build build
+}
+
+check() {
+  cmake -S "$pkgname-$pkgver" -B build -DBUILD_TESTS=ON
+  cmake --build build
+  QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}
