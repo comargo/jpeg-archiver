@@ -70,7 +70,7 @@ Done in a5ef238; not built or run locally: the `windows` and `windows-install` j
 - Not checkable locally: say so in the step report; the result is the CI job on the pull request.
 - Rules: `docs/dev/build.md` and `packaging/AGENTS.md` describe the Windows packages.
 
-### 4. Generic Linux `.run` (makeself, bundled Qt) — not done
+### 4. Generic Linux `.run` (makeself, bundled Qt) — done (1ce0626)
 
 - `packaging/linux-run/build.sh`: runs in `ubuntu:22.04` (podman or docker locally, a container job in CI): installs build tools, Qt 6.8 with aqtinstall, Conan; builds Release without tests; installs into an AppDir; `linuxdeploy --plugin qt` collects Qt (xcb platform plugin, image formats needed by the GUI) and the other non-system libraries; `makeself` packs `jpeg-archiver-<version>-linux-x86_64.run`. Tool versions and download checksums pinned in the script.
 - The `.run` installs into `~/.local/opt/jpeg-archiver` by default (or a prefix given as an argument; `/opt/jpeg-archiver` with root), with wrappers or symlinks in `~/.local/bin`, the `.desktop` file and icon with absolute `Exec` paths, and an `uninstall.sh`. Licenses including Qt's LGPLv3 are in the installed tree.
