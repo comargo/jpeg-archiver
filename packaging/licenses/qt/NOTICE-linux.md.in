@@ -1,0 +1,28 @@
+# Qt
+
+This package bundles the Qt @Qt6_VERSION@ libraries (Qt Core, Qt GUI, Qt Widgets and the
+modules and plugins that linuxdeploy picks for them), as shipped by The Qt
+Company and the Qt Project. The Qt libraries are copyright (C) The
+Qt Company Ltd. and other contributors, and are used here under the terms of
+the GNU Lesser General Public License, version 3 (`LGPL-3.0.txt`, which also
+contains the GNU General Public License, version 3, that it refers to).
+
+The Qt libraries are linked dynamically: they are the `libQt6*.so`
+files in the `lib` folder of the installation directory, unmodified apart from
+their RUNPATH (linuxdeploy sets it so that they find each other), and the
+plugins in its `plugins` folder. You can replace the Qt libraries with another build of the
+same Qt version (binary compatible), for example one you built yourself from
+the source code. The other libraries there are shared libraries of the
+system the package was built on, bundled (with the same RUNPATH change), and the ICU libraries
+that come with the Qt binaries; their licenses are in the `bundled` folder
+next to this one.
+
+The source code of Qt @Qt6_VERSION@ is available from
+<https://download.qt.io/archive/qt/@Qt6_VERSION_MAJOR@.@Qt6_VERSION_MINOR@/@Qt6_VERSION@/> and <https://code.qt.io/>.
+Qt is a trademark of The Qt Company Ltd.
+
+Qt contains third-party components under their own licenses (PCRE2,
+double-conversion, zlib, libpng, libjpeg, FreeType, HarfBuzz, md4c and
+others): their notices and license texts are in `THIRD-PARTY.md`.
+
+jpeg-archiver itself is licensed under the MIT License (`../LICENSE`).

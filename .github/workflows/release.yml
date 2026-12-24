@@ -1,0 +1,174 @@
+name: Release
+
+# A tag v<version> (a release) or v<version>-<suffix> (a pre-release) builds
+# every package through package.yml (workflow_call) and makes a draft GitHub
+# release with the packages, the source tarball and SHA256SUMS. A person
+# publishes the draft: docs/dev/release.md. The file names of the artifacts of
+# package.yml (jpeg-archiver-<kind>) are relied upon here.
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+# Distinct from the group of package.yml (which starts with "package-").
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The tag must be v + the version of project() in CMakeLists.txt, optionally
+  # followed by -<suffix> (a pre-release).
+  check:
+    name: Check the tag
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Compare the tag with the project version
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # The project() call, newlines folded; VERSION must be a keyword of it.
+          call=$(tr '\n' ' ' < CMakeLists.txt | grep -ioE 'project[[:space:]]*\([^)]*\)' | head -n 1 || true)
+          if [[ -z $call ]]; then
+            echo "::error::no project() call found in CMakeLists.txt"
+            exit 1
+          fi
+          versions=$(grep -oE '(^|[[:space:]()])VERSION[[:space:]]+[0-9]+(\.[0-9]+){1,3}([[:space:])]|$)' <<<"$call" | grep -oE '[0-9]+(\.[0-9]+){1,3}' || true)
+          if [[ -z $versions || $versions == *$'\n'* ]]; then
+            echo "::error::cannot read exactly one VERSION x.y.z from the project() call in CMakeLists.txt"
+            exit 1
+          fi
+          version=$versions
+          if [[ $TAG == "v$version" ]]; then
+            prerelease=false
+          elif [[ $TAG == "v$version-"* && ${TAG#"v$version-"} =~ ^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$ ]]; then
+            prerelease=true
+          else
+            echo "::error::the tag '$TAG' must be 'v$version' (the project() version in CMakeLists.txt) or 'v$version-<suffix>' with a suffix of dot-separated identifiers of [0-9A-Za-z-]"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Packages
+    needs: check
+    uses: ./.github/workflows/package.yml
+    permissions:
+      contents: read
+
+  # The only job that can write to the repository.
+  release:
+    name: Draft release
+    needs: [check, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Download the packages
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          pattern: jpeg-archiver-*
+          merge-multiple: true
+          path: assets
+
+      # Exactly one file of each kind, with the project version in its name.
+      - name: Check the packages
+        run: |
+          cd assets
+          kinds=(deb rpm zip exe run arch)
+          patterns=(
+            "jpeg-archiver_${VERSION}_*.deb"
+            "jpeg-archiver-${VERSION}-*.rpm"
+            "jpeg-archiver-${VERSION}-win64.zip"
+            "jpeg-archiver-${VERSION}-win64.exe"
+            "jpeg-archiver-${VERSION}-linux-x86_64.run"
+            "jpeg-archiver-${VERSION}-*-x86_64.pkg.tar.zst"
+          )
+          status=0
+          for i in "${!kinds[@]}"; do
+            mapfile -t found < <(compgen -G "${patterns[$i]}" || true)
+            if [[ ${#found[@]} -ne 1 ]]; then
+              echo "::error::expected exactly one ${kinds[$i]} package (${patterns[$i]}), found ${#found[@]}"
+              status=1
+            fi
+          done
+          total=$(find . -type f | wc -l)
+          if [[ $total -ne ${#kinds[@]} ]]; then
+            echo "::error::expected ${#kinds[@]} package files, found $total"
+            status=1
+          fi
+          ls -l
+          exit "$status"
+
+      - name: Make the source tarball
+        run: |
+          name="jpeg-archiver-${TAG#v}"
+          git archive --format=tar.gz --prefix="$name/" -o "assets/$name.tar.gz" "$GITHUB_SHA"
+
+      - name: Write SHA256SUMS
+        run: |
+          cd assets
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > ../SHA256SUMS
+          mv ../SHA256SUMS SHA256SUMS
+          cat SHA256SUMS
+
+      # A release (draft or not) of the tag is never overwritten.
+      - name: Check that no release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if out=$(gh release view "$TAG" 2>&1); then
+            echo "::error::a release for '$TAG' already exists; delete it first (docs/dev/release.md)"
+            exit 1
+          fi
+          if [[ $out != *"release not found"* ]]; then
+            echo "::error::cannot tell whether a release for '$TAG' exists: $out"
+            exit 1
+          fi
+
+      # The tag must still be the commit that started the run (the local tag
+      # is rewritten by the checkout, so ask GitHub; the API dereferences
+      # annotated tags).
+      - name: Check that the tag has not moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! remote_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha); then
+            echo "::error::cannot read the commit of the tag '$TAG'"
+            exit 1
+          fi
+          if [[ $remote_sha != "$GITHUB_SHA" ]]; then
+            echo "::error::the tag '$TAG' points to $remote_sha now, not to $GITHUB_SHA"
+            exit 1
+          fi
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=()
+          if [[ $PRERELEASE == true ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$TAG" --draft --verify-tag \
+            --title "jpeg-archiver ${TAG#v}" --generate-notes "${args[@]}" \
+            assets/*
