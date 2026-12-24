@@ -48,6 +48,10 @@ On a pushed tag `v[0-9]*`:
 
 Package file names carry the `project()` version without the suffix, so for `vX.Y.Z-rc.1` the packages are `...X.Y.Z...` and only the tarball and the release are `X.Y.Z-rc.1`.
 
+## Repository setup (once)
+
+In the repository settings add a tag ruleset for `v*`: only admins may create the tags, and updates and deletions are blocked. This closes both a tag on a non-`main` commit that runs a modified `release.yml` with `contents: write` and a tag moved between the SHA check and `gh release create`. Test tags (`vX.Y.Z-test`) match `v*` too, so an admin has to delete them.
+
 ## Test tags
 
 To try the workflow, push `vX.Y.Z-test` (the version of `project()` plus a suffix): it makes a draft pre-release. Delete the draft and the tag afterwards:

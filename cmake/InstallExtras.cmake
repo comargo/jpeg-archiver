@@ -17,8 +17,12 @@ install(FILES third_party/iqa/LICENSE DESTINATION ${JPEG_ARCHIVER_LICENSE_DIR}/i
 # A Conan libjpeg without a license folder for the installed configuration is
 # reported, not skipped silently.
 set(jpeg_license_configs "")
+set(jpeg_conan_folder_set FALSE)
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
     set(folder "${libjpeg-turbo_PACKAGE_FOLDER_${config}}")
+    if(folder)
+        set(jpeg_conan_folder_set TRUE)
+    endif()
     if(folder AND IS_DIRECTORY "${folder}/licenses")
         list(APPEND jpeg_license_configs ${config})
         install(DIRECTORY "${folder}/licenses/"
@@ -27,6 +31,10 @@ foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
             PATTERN "*.cmake" EXCLUDE)
     endif()
 endforeach()
+if(jpeg_conan_folder_set AND NOT jpeg_license_configs)
+    message(WARNING "libjpeg-turbo comes from Conan, but no configuration has a license "
+        "folder: its license will not be installed")
+endif()
 if(jpeg_license_configs)
     get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
     string(TOUPPER "${CMAKE_BUILD_TYPE}" build_type_upper)

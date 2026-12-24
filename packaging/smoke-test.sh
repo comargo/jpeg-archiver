@@ -74,7 +74,7 @@ trap cleanup EXIT
 # is in System32 of the runner and would not be missed otherwise.
 if [[ -n $windows ]]; then
     missing=
-    for f in qt.conf plugins/platforms/qwindows.dll Qt6Core.dll Qt6Gui.dll Qt6Widgets.dll vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+    for f in qt.conf plugins/platforms/qwindows.dll Qt6Core.dll Qt6Gui.dll Qt6Widgets.dll Qt6Concurrent.dll vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
         [[ -f $(dirname "$gui")/$f ]] || missing+=" $f"
     done
     [[ -z $missing ]] || fail "missing in $(dirname "$gui"):$missing"

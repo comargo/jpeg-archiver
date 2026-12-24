@@ -31,7 +31,7 @@ build() {
 check() {
   cmake -S "$pkgname-$pkgver" -B build -DBUILD_TESTS=ON
   cmake --build build
-  QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+  QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --no-tests=error
 }
 
 package() {
