@@ -1,10 +1,12 @@
 name: Package
 
-# Linux packages built against the distribution's Qt 6, each installed on a
-# clean system of its distribution and checked with packaging/smoke-test.sh.
-# Also callable from other workflows (workflow_call), so that the release
-# workflow can reuse every job; the packages are uploaded as artifacts
-# jpeg-archiver-deb and jpeg-archiver-rpm.
+# Linux packages built against the distribution's Qt 6, and the Windows ZIP and
+# installer, the generic Linux .run with Qt bundled and the Arch package; each is
+# installed on a clean system and checked with packaging/smoke-test.sh. Also
+# callable from other workflows (workflow_call), so that the release workflow can reuse every
+# job; the packages are uploaded as artifacts jpeg-archiver-deb,
+# jpeg-archiver-rpm, jpeg-archiver-windows (the ZIP and the installer),
+# jpeg-archiver-run and jpeg-archiver-arch.
 on:
   push:
     branches: [main, dev]
@@ -207,3 +209,326 @@ jobs:
 
       - name: Smoke test
         run: packaging/smoke-test.sh "${{ needs.rpm.outputs.version }}"
+
+  # Windows: Qt from install-qt-action (the toolchain of build.yml), bundled by
+  # windeployqt through JPEG_ARCHIVER_DEPLOY_QT. makensis comes with the runner
+  # image (installed with Chocolatey if it does not).
+  windows:
+    name: Windows build (ZIP, NSIS)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          # Pinned: the open-source repository stops at 6.8.3 (later 6.8 patch
+          # releases are commercial-only). THIRD-PARTY.md is generated from this
+          # version: move both together (packaging/AGENTS.md).
+          version: '6.8.3'
+          cache: true
+
+      - name: Install Conan
+        run: |
+          pipx install "conan>=2.0,<3"
+          conan profile detect --force
+
+      - name: Cache Conan packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-package-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
+          restore-keys: conan-package-${{ runner.os }}-
+
+      # The detected MSVC profile defaults to C++14; GoogleTest is not built
+      # here, but libjpeg-turbo gets the same settings as in build.yml.
+      - name: Install dependencies
+        run: >-
+          conan install . --build=missing -s build_type=Release
+          -s compiler.cppstd=17
+          -o "&:build_tests=False"
+
+      - name: Configure
+        run: cmake --preset conan-default -DJPEG_ARCHIVER_DEPLOY_QT=ON
+
+      - name: Build
+        run: cmake --build --preset conan-release
+
+      - name: Find makensis
+        run: |
+          if ! command -v makensis >/dev/null; then
+            nsis_dir='/c/Program Files (x86)/NSIS'
+            [[ -f "$nsis_dir/makensis.exe" ]] || choco install nsis -y --no-progress
+            cygpath -w "$nsis_dir" >> "$GITHUB_PATH"
+          fi
+
+      - name: Package
+        run: cpack -G "ZIP;NSIS" -C Release
+        working-directory: build
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: jpeg-archiver-windows
+          path: |
+            build/jpeg-archiver-*-win64.zip
+            build/jpeg-archiver-*-win64.exe
+          if-no-files-found: error
+
+  # A fresh runner without Qt, so that Qt on PATH cannot hide a missing DLL. That
+  # alone does not catch one (a GUI with a missing DLL shows an error box and
+  # stays alive, and the MSVC runtime is in System32): the smoke test checks the
+  # deployed files. The test JPEG is made with ImageMagick.
+  windows-install:
+    name: Windows install and smoke test
+    needs: windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.windows.outputs.version }}
+      INSTALL_DIR: C:\jpeg-archiver-install
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download the packages
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: jpeg-archiver-windows
+          path: package
+
+      - name: Install ImageMagick
+        run: |
+          choco install imagemagick -y --no-progress
+          magick_exes=(/c/Program\ Files/ImageMagick-*/magick.exe)
+          magick_exe=${magick_exes[0]}
+          [[ -f $magick_exe ]] || { echo "magick.exe not found" >&2; exit 1; }
+          cygpath -w "$(dirname "$magick_exe")" >> "$GITHUB_PATH"
+
+      # The ZIP has exactly one top-level entry, jpeg-archiver-<version>-win64.
+      - name: Unzip the portable package
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem package -Filter *.zip
+          if ($zip.Count -ne 1) { throw "expected one zip, found $($zip.Count)" }
+          Expand-Archive -Path $zip.FullName -DestinationPath unzipped
+          $entries = @(Get-ChildItem unzipped)
+          $expected = "jpeg-archiver-$env:VERSION-win64"
+          if ($entries.Count -ne 1 -or $entries[0].Name -ne $expected) {
+            throw "expected the single entry '$expected', found: $($entries.Name -join ', ')"
+          }
+
+      - name: Smoke test of the ZIP
+        run: packaging/smoke-test.sh "$VERSION" "unzipped/jpeg-archiver-$VERSION-win64"
+
+      - name: Install the installer (silent)
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem package -Filter *.exe
+          if ($installer.Count -ne 1) { throw "expected one installer, found $($installer.Count)" }
+          # /D must be the last argument, without quotes.
+          $p = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$env:INSTALL_DIR" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer exited with code $($p.ExitCode)" }
+          if (-not (Test-Path "$env:INSTALL_DIR\jpeg-archiver.exe")) { throw "jpeg-archiver.exe was not installed" }
+          # The Start menu shortcut (all users, or the current user).
+          $menus = @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs")
+          $links = @($menus | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Recurse -Filter 'jpeg-archiver*.lnk' })
+          if ($links.Count -eq 0) { throw "no Start menu shortcut" }
+          $links | ForEach-Object { Write-Host "shortcut: $($_.FullName)" }
+
+      - name: Smoke test of the installation
+        run: packaging/smoke-test.sh "$VERSION" "$(cygpath -u "$INSTALL_DIR")"
+
+      # The uninstaller copies itself to a temporary directory and returns at
+      # once: wait until the install directory is gone.
+      - name: Uninstall (silent)
+        shell: pwsh
+        run: |
+          Start-Process -FilePath "$env:INSTALL_DIR\Uninstall.exe" -ArgumentList '/S' -Wait
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path $env:INSTALL_DIR) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (Test-Path $env:INSTALL_DIR) {
+            Get-ChildItem $env:INSTALL_DIR -Recurse | ForEach-Object { Write-Host $_.FullName }
+            throw "$env:INSTALL_DIR still exists after the uninstall"
+          }
+          $menus = @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs")
+          $links = @($menus | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Recurse -Filter 'jpeg-archiver*.lnk' })
+          if ($links.Count -gt 0) { throw "the Start menu shortcut was not removed: $($links.FullName -join ', ')" }
+
+  # The generic Linux installer: built in ubuntu:22.04 (glibc 2.35) by
+  # packaging/linux-run/build.sh, the single source of the build steps (it
+  # installs the compiler, Conan, Qt 6.8.3 from aqtinstall and the pinned tools
+  # itself).
+  run:
+    name: .run build (makeself, Qt bundled)
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # git for the checkout, tar and zstd for the cache.
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates tar zstd
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # build.sh builds with GCC 13 from the toolchain PPA: the Conan packages
+      # (libjpeg-turbo) are built with it.
+      - name: Cache Conan packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-package-run-ubuntu22.04-gcc13-${{ hashFiles('conanfile.py') }}
+          restore-keys: conan-package-run-ubuntu22.04-gcc13-
+
+      - name: Build the .run
+        # $GITHUB_WORKSPACE, not github.workspace: in a container job the
+        # latter is the path on the host.
+        run: SRC_DIR="$GITHUB_WORKSPACE" OUT_DIR="$GITHUB_WORKSPACE/run-out" bash packaging/linux-run/build.sh
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(cat run-out/version.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: jpeg-archiver-run
+          path: run-out/jpeg-archiver-*-linux-x86_64.run
+          if-no-files-found: error
+
+  # Clean systems without Qt, with exactly the system libraries that the .run
+  # needs (docs/dev/build.md, "Packages"): the .run is installed as a user and
+  # as root, checked and uninstalled (packaging/linux-run/check-install.sh).
+  # The test JPEG is made with ImageMagick.
+  run-install:
+    name: .run install and smoke test (${{ matrix.image }})
+    needs: run
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:12', 'fedora:latest']
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      VERSION: ${{ needs.run.outputs.version }}
+    steps:
+      # The tools of the check (git for the checkout, ImageMagick, the desktop
+      # file validator, Xvfb for the xcb platform plugin) and the system
+      # libraries of the .run: OpenGL (libglvnd), EGL, fontconfig, FreeType.
+      - name: Install the system libraries and the tools
+        run: |
+          if command -v apt-get >/dev/null; then
+            apt-get update
+            apt-get install -y --no-install-recommends git ca-certificates procps \
+              libgl1 libopengl0 libegl1 libfontconfig1 libfreetype6 \
+              imagemagick desktop-file-utils xvfb xauth
+          else
+            dnf install -y git util-linux procps-ng diffutils \
+              mesa-libGL libglvnd-opengl libglvnd-egl fontconfig freetype \
+              ImageMagick desktop-file-utils xorg-x11-server-Xvfb xauth
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download the package
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: jpeg-archiver-run
+          path: package
+
+      # A copy that the user can read: the workspace belongs to root.
+      - name: Install and check as a user
+        run: |
+          useradd -m tester
+          mkdir /tmp/check
+          cp -R packaging package/jpeg-archiver-*-linux-x86_64.run /tmp/check/
+          chmod -R a+rX /tmp/check
+          runuser -l tester -c "bash /tmp/check/packaging/linux-run/check-install.sh /tmp/check/jpeg-archiver-$VERSION-linux-x86_64.run $VERSION"
+
+      - name: Install and check as root
+        run: bash packaging/linux-run/check-install.sh package/jpeg-archiver-*-linux-x86_64.run "$VERSION"
+
+  # The Arch package from packaging/arch/PKGBUILD, without Conan (the system
+  # Qt and libjpeg-turbo). No tag exists yet, so packaging/arch/build-local.sh
+  # packs the checkout as the tarball the PKGBUILD names and builds with
+  # --skipchecksums; it also checks that pkgver is the project() version.
+  # makepkg runs check() (the tests, offscreen). The image is not pinned:
+  # pacman -Syu updates every package anyway.
+  arch:
+    name: Arch build (makepkg, namcap)
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Install system packages
+        run: >-
+          pacman -Syu --noconfirm --needed git cmake ninja qt6-base
+          libjpeg-turbo gtest namcap
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # makepkg refuses to run as root. build-local.sh also checks .SRCINFO.
+      - name: Build the package
+        run: |
+          useradd -m builder
+          runuser -u builder -- packaging/arch/build-local.sh /home/builder/work
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)" >> "$GITHUB_OUTPUT"
+
+      # Fails on every E: and every W: (the -debug package is not checked).
+      - name: namcap
+        shell: bash # with pipefail: a failing namcap fails the step
+        run: |
+          namcap packaging/arch/PKGBUILD /home/builder/work/jpeg-archiver-[0-9]*.pkg.tar.zst | tee namcap.log
+          ! grep -qE ' [EW]: ' namcap.log
+
+      - name: Upload the package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: jpeg-archiver-arch
+          path: /home/builder/work/jpeg-archiver-[0-9]*.pkg.tar.zst
+          if-no-files-found: error
+
+  # A clean system without Qt. cjpeg (libjpeg-turbo, a dependency of the
+  # package) makes the test JPEG.
+  arch-install:
+    name: Arch install and smoke test
+    needs: arch
+    runs-on: ubuntu-24.04
+    container: archlinux:base
+    steps:
+      - name: Install git
+        run: pacman -Syu --noconfirm --needed git
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download the package
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: jpeg-archiver-arch
+          path: package
+
+      - name: Install the package
+        run: pacman -U --noconfirm package/jpeg-archiver-[0-9]*.pkg.tar.zst
+
+      - name: Smoke test
+        run: packaging/smoke-test.sh "${{ needs.arch.outputs.version }}"

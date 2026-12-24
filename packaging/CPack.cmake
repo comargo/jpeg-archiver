@@ -1,6 +1,6 @@
-# CPack settings for the Linux packages (DEB and RPM). Included last from the
-# top-level CMakeLists.txt, after every install() rule. See "Packages" in
-# docs/dev/build.md.
+# CPack settings for the packages: DEB and RPM (Linux), ZIP and NSIS (Windows).
+# Included last from the top-level CMakeLists.txt, after every install() rule.
+# See "Packages" in docs/dev/build.md.
 
 set(CPACK_PACKAGE_NAME "jpeg-archiver")
 set(CPACK_PACKAGE_VENDOR "Cyril Margorin")
@@ -90,5 +90,15 @@ foreach(size 16 24 32 48 64 128 256)
         /usr/share/icons/hicolor/${size}x${size}
         /usr/share/icons/hicolor/${size}x${size}/apps)
 endforeach()
+
+# Windows: ZIP and NSIS. Their settings are in packaging/cpack-generator.cmake;
+# what that script needs from this configure step is passed in CPACK_JPEG_ARCHIVER_*
+# variables (CPack writes every CPACK_* variable to CPackConfig.cmake).
+# The ZIP has one top-level folder named like the package.
+if(WIN32)
+    set(CPACK_PACKAGE_FILE_NAME "jpeg-archiver-${PROJECT_VERSION}-win64")
+    set(CPACK_JPEG_ARCHIVER_BUILD_GUI "${BUILD_GUI}")
+    set(CPACK_JPEG_ARCHIVER_ICON "${PROJECT_SOURCE_DIR}/packaging/icons/jpeg-archiver.ico")
+endif()
 
 include(CPack)

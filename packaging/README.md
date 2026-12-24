@@ -12,3 +12,7 @@ Everything else is clean, including the `copyright` file (DEP-5) and `changelog.
 ## RPM
 
 No rpmlint run yet. The license field is `MIT AND BSD-3-Clause AND IJG AND Zlib AND CC-BY-3.0`: our code (MIT), IQA (BSD-3-Clause), the statically linked libjpeg-turbo (IJG, BSD-3-Clause, Zlib) and the toolbar icons (Fugue Icons, CC-BY-3.0).
+
+## namcap (Arch)
+
+The `arch` job runs `namcap` on `packaging/arch/PKGBUILD` and on the package and fails on any `E:` or `W:` line: nothing remains. The `-debug` package that makepkg also makes is neither checked nor uploaded. `glibc`, `libgcc` and `libstdc++` are listed in `depends` because namcap asks for them.

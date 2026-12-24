@@ -32,3 +32,9 @@ qt_add_executable(jpeg-archiver WIN32 ${gui_sources})
 target_link_libraries(jpeg-archiver PRIVATE jpeg-archiver-gui-lib jpeg-archiver-version)
 
 install(TARGETS jpeg-archiver)
+
+# Qt, the MSVC runtime and Qt's license for the Windows packages. Source paths
+# use ${jpeg-archiver_SOURCE_DIR}: PROJECT_SOURCE_DIR is gui/ here.
+if(JPEG_ARCHIVER_DEPLOY_QT)
+    include(${jpeg-archiver_SOURCE_DIR}/cmake/DeployQt.cmake)
+endif()
