@@ -3,7 +3,7 @@
 # the archive into a temporary directory and runs this script there; the
 # arguments after `--` on the command line of the .run arrive here:
 #
-#   ./jpeg-archiver-<version>-linux-x86_64.run [-- <prefix>]
+#   sh jpeg-archiver-<version>-linux-x86_64.run [-- <prefix>]
 #
 # Default prefix: ~/.local/opt/jpeg-archiver (user), /opt/jpeg-archiver (root).
 # Links to both programs go to ~/.local/bin (root: /usr/local/bin) and the

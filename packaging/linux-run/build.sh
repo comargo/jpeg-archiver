@@ -12,10 +12,12 @@
 # (default /out). Mount volumes at /root/.conan2 and /opt/qt to keep the Conan
 # packages and the Qt installation between runs.
 #
-# Every tool is pinned below; every file that is downloaded directly is checked
-# against a sha256, and the Python packages (with their dependencies) against
-# the hashes of requirements.txt. Qt itself comes from aqtinstall, which checks
-# the archives against the hashes published by download.qt.io.
+# Every downloaded tool and Python package is pinned below (apt packages from
+# Ubuntu and the toolchain PPA are not pinned); every file that is downloaded
+# directly is checked against a sha256, and the Python packages (with their
+# dependencies) against the hashes of requirements.txt. Qt itself comes from
+# aqtinstall, which checks the archives against the hashes published by
+# download.qt.io.
 
 set -euo pipefail
 
