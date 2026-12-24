@@ -16,8 +16,13 @@ option(JPEG_ARCHIVER_DEPLOY_QT "Install the Qt and MSVC runtime (Windows with BU
 if(JPEG_ARCHIVER_DEPLOY_QT AND NOT (WIN32 AND BUILD_GUI))
     message(FATAL_ERROR "JPEG_ARCHIVER_DEPLOY_QT needs Windows and BUILD_GUI=ON")
 endif()
-# The Windows packages are x64 only (the -win64 name, $PROGRAMFILES64).
+# The Windows packages are x64 only (the -win64 name, $PROGRAMFILES64) and MSVC
+# only: windeployqt and InstallRequiredSystemLibraries do not deploy the MinGW
+# runtime.
 if(JPEG_ARCHIVER_DEPLOY_QT)
+    if(NOT MSVC)
+        message(FATAL_ERROR "JPEG_ARCHIVER_DEPLOY_QT: the Windows packages are MSVC only (compiler: ${CMAKE_CXX_COMPILER_ID})")
+    endif()
     if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID)
         set(jpeg_archiver_arch "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
     else()

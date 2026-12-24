@@ -10,8 +10,10 @@
 # - the directories the installer created, removed only if they are empty.
 #
 # Then the prefix goes, as a whole: the installer always creates it. The
-# manifest and this script are removed last, so that a run that failed can be
-# repeated. See "Packages" in docs/dev/build.md.
+# manifest and this script are removed after everything else that can fail, so
+# that a run that failed can be repeated; only the empty directories of the
+# manifest (the prefix's parents) are removed after them. See "Packages" in
+# docs/dev/build.md.
 #
 #   <prefix>/uninstall.sh [--quiet]
 
