@@ -16,6 +16,9 @@ target_compile_definitions(test_utils PRIVATE
 add_executable(cli_tests cli_test.cpp)
 target_link_libraries(cli_tests PRIVATE GTest::gtest_main test_utils)
 add_dependencies(cli_tests jpeg-archiver-cli)
+target_compile_definitions(cli_tests PRIVATE
+    JPEG_ARCHIVER_CLI="$<TARGET_FILE:jpeg-archiver-cli>"
+    JPEG_ARCHIVER_EXPECTED_VERSION="${jpeg-archiver_VERSION}")
 gtest_discover_tests(cli_tests DISCOVERY_MODE PRE_TEST)
 
 # Tests of the core API and its metadata helpers.

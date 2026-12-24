@@ -22,6 +22,10 @@ The binaries are `build/Debug/gui/jpeg-archiver` (GUI) and `build/Debug/cli/jpeg
 
 With MSVC (a multi-config generator) the configure preset is `conan-default`, and the build and test presets are `conan-debug` / `conan-release`. The profile that `conan profile detect` creates for MSVC uses C++14, which is too old for GoogleTest: add `-s compiler.cppstd=17` to `conan install`.
 
+### Installing
+
+`cmake --install build/Release --prefix <dir>` (a multi-config generator such as MSVC: `cmake --install build --config Release --prefix <dir>`) installs the programs into `<dir>/bin` (on Windows, into `<dir>` itself), plus, on non-Windows systems and only with the GUI, the `.desktop` file and icons under `<dir>/share`, and the license files (`share/licenses/jpeg-archiver/`, on Windows `licenses/`). See "Installing" in [docs/dev/build.md](docs/dev/build.md) for the full layout.
+
 ### Options
 
 | Conan option | CMake option | Default | Meaning |
@@ -68,7 +72,7 @@ The last folders and the Overwrite choice are remembered. The log shows one row 
 jpeg-archiver-cli <input> <output> [attempts]
 ```
 
-`<input>` is a JPEG file or a directory. A directory is processed recursively (`.jpg` and `.jpeg` in any letter case) into the same tree under `<output>`; a file goes to `<output>`, or into it if it is an existing directory. An `<output>` that ends in a path separator (`out/`) is a directory even if it does not exist yet. Missing output directories are created and existing output files are replaced. Each file prints one line to stderr: `DONE` (recompressed, with the chosen quality), `COPY` (copied unchanged: already processed, no gain or unsupported) or `ERR` (nothing written). A file that was already recompressed by this tool (it carries a marker comment) is copied unchanged. The exit code is 1 if any file failed and for wrong usage (fewer than two arguments).
+`<input>` is a JPEG file or a directory. A directory is processed recursively (`.jpg` and `.jpeg` in any letter case) into the same tree under `<output>`; a file goes to `<output>`, or into it if it is an existing directory. An `<output>` that ends in a path separator (`out/`) is a directory even if it does not exist yet. Missing output directories are created and existing output files are replaced. Each file prints one line to stderr: `DONE` (recompressed, with the chosen quality), `COPY` (copied unchanged: already processed, no gain or unsupported) or `ERR` (nothing written). A file that was already recompressed by this tool (it carries a marker comment) is copied unchanged. The exit code is 1 if any file failed and for wrong usage (fewer than two arguments). `jpeg-archiver-cli --version` prints the version and exits 0.
 
 `[attempts]` is the maximum number of steps of the quality search (default 6; the last step is the final encode, and the search ends earlier when the quality bounds meet). A value that is not a whole number of at least 1 keeps the default. Everything else is fixed: JPEG quality between 40 and 95, SSIM as the metric, the Medium target, metadata kept, progressive output.
 
@@ -78,4 +82,8 @@ See [AGENTS.md](AGENTS.md) and [docs/dev/build.md](docs/dev/build.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). `third_party/iqa/` is vendored and has its own BSD license.
+MIT, see [LICENSE](LICENSE). Third-party notices:
+
+- `third_party/iqa/` is vendored and has its own BSD license, [third_party/iqa/LICENSE](third_party/iqa/LICENSE).
+- The toolbar icons are Fugue Icons by Yusuke Kamiyamane (CC BY 3.0), see [gui/icons/NOTICE.md](gui/icons/NOTICE.md).
+- libjpeg-turbo is linked statically in Conan builds; its license is installed with the program.

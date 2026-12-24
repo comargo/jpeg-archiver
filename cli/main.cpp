@@ -1,10 +1,13 @@
 // jpeg-archiver-cli <input> <output> [attempts]
+// jpeg-archiver-cli --version
 // Recompresses one file, or every JPEG under a directory into the same tree
 // under the output directory. One status line per file goes to stderr:
 // DONE (recompressed), COPY (the input was copied unchanged) or ERR.
 #include <file_processor.h>
+#include <jpeg_archiver_version.h>
 #include <scanner.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -193,10 +196,21 @@ int run(const fs::path &input, const fs::path &output, int attempts)
 template<typename Char>
 int cliMain(int argc, Char *argv[])
 {
+    // Exactly "--version" as the first argument (whatever follows is ignored):
+    // the version on stdout, exit code 0.
+    // Compared per character: argv is wchar_t on Windows (wmain).
+    if (argc >= 2
+        && std::ranges::equal(std::basic_string_view<Char>(argv[1]), std::string_view("--version"))) {
+        const bool failed = std::puts("jpeg-archiver-cli " JPEG_ARCHIVER_VERSION) < 0
+                            || std::fflush(stdout) != 0 || std::ferror(stdout) != 0;
+        return failed ? EXIT_FAILURE : EXIT_SUCCESS;
+    }
+
     if (argc < 3) {
         std::fputs(
             "Not enough parameters\n"
             "jpeg-archiver-cli <input> <output> [attempts]\n"
+            "jpeg-archiver-cli --version\n"
             "  <input> and <output> are files, or directories to process recursively\n",
             stderr);
         return EXIT_FAILURE;
