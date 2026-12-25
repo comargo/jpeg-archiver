@@ -2,6 +2,29 @@
 
 A GUI and a command-line tool that recompress JPEGs to the lowest quality that still meets a perceptual-similarity (SSIM) target. They re-implement the `jpeg-recompress` algorithm of the jpeg-archive project in-process on libjpeg-turbo.
 
+## Installing a release
+
+Download a package from [GitHub Releases](https://github.com/comargo/jpeg-archiver/releases). All packages are for x86_64 and contain both programs, `jpeg-archiver` (GUI) and `jpeg-archiver-cli`.
+
+| System | File | Install |
+|---|---|---|
+| Debian, Ubuntu (built on Ubuntu 24.04) | `jpeg-archiver_<version>_amd64.deb` | `sudo apt install ./jpeg-archiver_<version>_amd64.deb` |
+| Fedora (built on the latest Fedora) | `jpeg-archiver-<version>-1.x86_64.rpm` | `sudo dnf install ./jpeg-archiver-<version>-1.x86_64.rpm` |
+| Arch Linux | `jpeg-archiver-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U jpeg-archiver-<version>-1-x86_64.pkg.tar.zst` |
+| Any Linux with glibc 2.35 or newer | `jpeg-archiver-<version>-linux-x86_64.run` | `sh jpeg-archiver-<version>-linux-x86_64.run` (see below) |
+| Windows | `jpeg-archiver-<version>-win64.exe` | Run the installer. |
+| Windows, portable | `jpeg-archiver-<version>-win64.zip` | Unpack it anywhere and run `jpeg-archiver.exe`. |
+
+On Arch Linux the package `jpeg-archiver` will also be on the AUR after the first release.
+
+The release also has the source tarball `jpeg-archiver-<version>.tar.gz` and `SHA256SUMS`. Check a downloaded file with `sha256sum -c --ignore-missing SHA256SUMS` in the folder that holds both.
+
+The `.run` bundles Qt and installs without root into `~/.local/opt/jpeg-archiver` (as root: `/opt/jpeg-archiver`), with links in `~/.local/bin` (`/usr/local/bin`) and a menu entry. `sh jpeg-archiver-<version>-linux-x86_64.run -- <prefix>` installs into another prefix, `<prefix>/uninstall.sh` removes the installation. It needs the system's OpenGL, EGL, fontconfig and FreeType, which a desktop has, and runs on X11 or XWayland.
+
+The Windows installer installs into `C:\Program Files\jpeg-archiver` and adds a Start menu shortcut. Adding `jpeg-archiver-cli` to `PATH` is an option of the installer, off by default; an upgrade removes the old PATH entry, so select the option again.
+
+Details on each package: "Packages" in [docs/dev/build.md](docs/dev/build.md).
+
 ## Building
 
 Requirements:
