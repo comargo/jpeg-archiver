@@ -1,6 +1,6 @@
 # Maintainer: Cyril Margorin
 pkgname=jpeg-archiver
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Recompresses JPEGs to the lowest quality that still meets a similarity target'
 arch=(x86_64)
@@ -16,7 +16,7 @@ source=("$pkgname-$pkgver.tar.gz::https://github.com/comargo/jpeg-archiver/archi
 # checks that they are equal), with sha256sums reset to 'SKIP' and .SRCINFO
 # regenerated; the release procedure fills in the real checksum (and .SRCINFO)
 # once the tag exists.
-sha256sums=('30421d1dff6169661092b59530f342dabd6a981e45b5b2dcca4632aba5ede2ff')
+sha256sums=('SKIP')
 
 build() {
   # gtest is only a checkdepends: no tests here, so that --nocheck works
