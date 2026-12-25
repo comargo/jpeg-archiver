@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>JPEG Archiver</title>
+  <!-- Background tile -->
+  <rect x="8" y="8" width="240" height="240" rx="40" fill="#24508f"/>
+  <!-- The photo: sky, sun and two hills, squeezed between the arrows -->
+  <clipPath id="photo"><rect x="68" y="52" width="120" height="152" rx="10"/></clipPath>
+  <rect x="62" y="46" width="132" height="164" rx="14" fill="#ffffff"/>
+  <g clip-path="url(#photo)">
+    <rect x="68" y="52" width="120" height="152" fill="#8fd3f4"/>
+    <circle cx="154" cy="92" r="16" fill="#ffd23f"/>
+    <path d="M68 204 V150 L108 108 L148 160 L168 138 L188 160 V204 Z" fill="#3f9b55"/>
+    <path d="M68 204 V176 L96 156 L128 204 Z" fill="#2c7a41"/>
+  </g>
+  <!-- Compression arrows pointing at the photo from both sides -->
+  <path d="M18 100 L52 128 L18 156 Z" fill="#ffffff"/>
+  <path d="M238 100 L204 128 L238 156 Z" fill="#ffffff"/>
+</svg>

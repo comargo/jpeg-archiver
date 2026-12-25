@@ -1,0 +1,3 @@
+# Vendored code: never reformat it (see AGENTS.md).
+DisableFormat: true
+SortIncludes: Never

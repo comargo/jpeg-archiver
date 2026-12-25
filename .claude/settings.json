@@ -6,7 +6,11 @@
       "Bash(cmake --build build:*)",
       "Bash(git status:*)",
       "Bash(git diff:*)",
-      "Bash(git log:*)"
+      "Bash(git log:*)",
+      "Bash(scripts/check.sh:*)",
+      "Bash(./scripts/check.sh:*)",
+      "Bash(scripts/lint.sh:*)",
+      "Bash(./scripts/lint.sh:*)"
     ]
   }
 }

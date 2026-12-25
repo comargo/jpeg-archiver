@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=JPEG Archiver
+Comment=Recompress JPEG files to the lowest quality that still looks the same
+Exec=jpeg-archiver
+Icon=jpeg-archiver
+Terminal=false
+Categories=Graphics;Photography;Qt;
+Keywords=jpeg;compress;recompress;photo;
+StartupWMClass=jpeg-archiver

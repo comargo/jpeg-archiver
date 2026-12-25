@@ -1,0 +1,6 @@
+# The Python tools of build.sh. requirements.txt is generated from this file,
+# see "Regenerating requirements.txt" in packaging/AGENTS.md.
+conan==2.36.0
+aqtinstall==3.3.0
+cmake==3.31.10
+ninja==1.11.1.4

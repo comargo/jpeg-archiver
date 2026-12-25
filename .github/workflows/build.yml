@@ -1,0 +1,144 @@
+name: Build
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# libjpeg-turbo and GoogleTest come from Conan (conanfile.py); Qt does not
+# (with_qt=False): apt on Linux, install-qt-action on Windows.
+jobs:
+  # clang-format and clang-tidy come from PyPI at the version the
+  # configuration is checked with (scripts/lint.sh); the Ubuntu packages are
+  # older and format some lines differently.
+  format:
+    name: Format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install clang-format
+        run: pipx install clang-format==23.1.8
+
+      - name: Check the formatting
+        run: scripts/lint.sh format
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build qt6-base-dev qt6-qpa-plugins libgl-dev
+
+      - name: Install Conan
+        run: |
+          pipx install "conan>=2.0,<3"
+          conan profile detect --force
+
+      - name: Cache Conan packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
+          restore-keys: conan-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: >-
+          conan install . --build=missing -s build_type=Release
+          -c tools.cmake.cmaketoolchain:generator=Ninja
+
+      # The compilation database is for clang-tidy.
+      - name: Configure
+        run: cmake --preset conan-release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+      - name: Build
+        run: cmake --build --preset conan-release
+
+      # Runs all four test suites (core, batch, cli and gui).
+      - name: Test
+        run: ctest --preset conan-release --output-on-failure
+
+      - name: Install clang-tidy
+        run: pipx install clang-tidy==23.1.8
+
+      - name: clang-tidy
+        run: scripts/lint.sh tidy build/Release
+
+  # Ubuntu 24.04 has only clazy 1.11 (LLVM 15), which cannot parse the C++23
+  # build, so clazy runs on Arch Linux with packages from its repositories
+  # (no Conan). The image is not pinned: pacman -Syu updates every package
+  # anyway; scripts/lint.sh lists the clazy checks so that a new clazy does not
+  # add any.
+  clazy:
+    name: Clazy
+    runs-on: ubuntu-24.04
+    container: archlinux:base
+    steps:
+      - name: Install packages
+        run: >-
+          pacman -Syu --noconfirm --needed git python cmake ninja gcc clazy
+          qt6-base libjpeg-turbo gtest
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The build generates the ui_*.h headers that clazy needs.
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: clazy
+        run: scripts/lint.sh clazy build
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: '6.8.*'
+          cache: true
+
+      - name: Install Conan
+        run: |
+          pipx install "conan>=2.0,<3"
+          conan profile detect --force
+
+      - name: Cache Conan packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
+          restore-keys: conan-${{ runner.os }}-
+
+      # The detected MSVC profile defaults to C++14; GoogleTest needs C++17.
+      - name: Install dependencies
+        run: conan install . --build=missing -s build_type=Release -s compiler.cppstd=17
+
+      # Visual Studio is a multi-config generator: Conan names its configure
+      # preset conan-default and its build and test presets conan-release.
+      - name: Configure
+        run: cmake --preset conan-default
+
+      - name: Build
+        run: cmake --build --preset conan-release
+
+      - name: Test
+        run: ctest --preset conan-release --output-on-failure
