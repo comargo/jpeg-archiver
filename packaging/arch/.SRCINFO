@@ -17,6 +17,6 @@ pkgbase = jpeg-archiver
 	depends = libgcc
 	depends = libstdc++
 	source = jpeg-archiver-0.1.0.tar.gz::https://github.com/comargo/jpeg-archiver/archive/refs/tags/v0.1.0.tar.gz
-	sha256sums = SKIP
+	sha256sums = 30421d1dff6169661092b59530f342dabd6a981e45b5b2dcca4632aba5ede2ff
 
 pkgname = jpeg-archiver
