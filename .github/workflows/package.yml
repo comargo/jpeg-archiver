@@ -89,7 +89,7 @@ jobs:
           build/Release/jpeg-archiver_*.deb
 
       - name: Upload the package
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jpeg-archiver-deb
           path: build/Release/jpeg-archiver_*.deb
@@ -178,7 +178,7 @@ jobs:
         run: echo "version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/Release/CMakeCache.txt)" >> "$GITHUB_OUTPUT"
 
       - name: Upload the package
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jpeg-archiver-rpm
           path: build/Release/jpeg-archiver-*.rpm
@@ -276,7 +276,7 @@ jobs:
         run: echo "version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt)" >> "$GITHUB_OUTPUT"
 
       - name: Upload the packages
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jpeg-archiver-windows
           path: |
@@ -405,7 +405,7 @@ jobs:
         run: echo "version=$(cat run-out/version.txt)" >> "$GITHUB_OUTPUT"
 
       - name: Upload the package
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jpeg-archiver-run
           path: run-out/jpeg-archiver-*-linux-x86_64.run
@@ -502,7 +502,7 @@ jobs:
           ! grep -qE ' [EW]: ' namcap.log
 
       - name: Upload the package
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jpeg-archiver-arch
           path: /home/builder/work/jpeg-archiver-[0-9]*.pkg.tar.zst
